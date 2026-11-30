@@ -1,7 +1,7 @@
-# AGENTS.md — 프로젝트 규칙 (Claude·Codex·Gemini 공용)
+# AGENTS.md — 프로젝트 규칙 (Claude·Codex·agy 공용)
 
 > 프로젝트마다 이 파일만 채운다. `<...>`는 채울 자리다. 운영 규칙(세션·리뷰·한도)은 `.harness/HARNESS.md`에 있다.
-> **AGENTS.md만 자동으로 읽는 도구(Codex 등)로 메인 세션을 돌리면, 작업 전에 `.harness/HARNESS.md`도 읽는다.**
+> **AGENTS.md만 자동으로 읽는 도구(Codex·agy)로 메인 세션을 돌리면, 작업 전에 `.harness/HARNESS.md`도 읽는다.**
 > **150줄 이내**로 유지한다. 긴 명세·실측 로그는 `docs/`로, 날짜별 변경 이력은 NEXT.md 진행 기록으로 뺀다.
 > 경로는 0절 표에만 적고, 다른 문서에서는 "AGENTS.md 0절"처럼 절 이름으로 참조한다.
 

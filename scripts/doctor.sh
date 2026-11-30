@@ -21,16 +21,11 @@ warn() { echo "[WARN] $*"; N_WARN=$((N_WARN + 1)); }
 fail() { echo "[FAIL] $*"; N_FAIL=$((N_FAIL + 1)); }
 info() { echo "[INFO] $*"; }
 
-# slot_cli <슬롯>: 그 슬롯을 실행하는 CLI 이름(dispatch.sh slot_vendor와 같은 규칙)
-slot_cli() {
-  local p=${1%%/*} m=${1#*/}
-  case $p in claude|anthropic) echo claude; return ;; codex|openai) echo codex; return ;; gemini|google) echo gemini; return ;; esac
-  case $m in *claude*) echo claude ;; *gpt*|*codex*) echo codex ;; *gemini*) echo gemini ;; *) echo "$p" ;; esac
-}
+# slot_vendor(교차 검증 벤더)·slot_cli(실행 명령)는 lib.sh에 있다(dispatch.sh와 같은 규칙)
 
 check_cli() {
-  local installed="" c rv fb eff slot name missing=""
-  for c in claude codex gemini; do command -v "$c" >/dev/null && installed="$installed $c"; done
+  local installed="" c rv fb eff effv effc slot name missing="" dep=""
+  for c in claude codex agy; do command -v "$c" >/dev/null && installed="$installed $c"; done   # agy = Antigravity CLI
   installed=${installed# }
   if [[ $ORCH_BACKEND == paseo ]]; then
     if command -v paseo >/dev/null; then ok "오케스트레이터: paseo 설치됨"; else warn "오케스트레이터 paseo가 없음 → 설치하거나 models.local.env에서 ORCH_BACKEND=\"cli\""; fi
@@ -38,25 +33,33 @@ check_cli() {
   fi
   info "설치된 에이전트 CLI: ${installed:-없음} (메인: $MAIN_VENDOR)"
   # 리뷰 슬롯: 메인과 같은 벤더면 대체 슬롯으로 바뀐다(dispatch.sh)
-  rv=$(slot_cli "${ROLE_REVIEW:-}"); fb=$(slot_cli "${ROLE_REVIEW_FALLBACK:-}"); eff=$rv
-  [[ $rv == "$MAIN_VENDOR" && -n ${ROLE_REVIEW_FALLBACK:-} ]] && eff=$fb
-  if [[ $eff == "$MAIN_VENDOR" ]]; then warn "리뷰어가 메인과 같은 벤더($eff) — 교차 검증이 아님"
-  elif command -v "$eff" >/dev/null; then ok "교차 리뷰: $eff (메인 ${MAIN_VENDOR}와 다른 벤더)"
-  else warn "교차 리뷰 CLI '$eff'가 없음 — dispatch.sh review가 실패한다"; fi
+  rv=${ROLE_REVIEW:-}; fb=${ROLE_REVIEW_FALLBACK:-}; eff=$rv
+  [[ $(slot_vendor "$rv") == "$MAIN_VENDOR" && -n $fb ]] && eff=$fb
+  effv=$(slot_vendor "$eff"); effc=$(slot_cli "$eff")
+  if [[ $effv == "$MAIN_VENDOR" ]]; then warn "리뷰어가 메인과 같은 벤더($effv) — 교차 검증이 아님"
+  elif [[ $effc == gemini ]]; then warn "리뷰 슬롯 '$eff'는 지원 종료(Gemini CLI) — antigravity/<model>(agy)로 바꾼다"
+  elif command -v "$effc" >/dev/null; then ok "교차 리뷰: $effv ($effc, 메인 ${MAIN_VENDOR}와 다른 벤더)"
+  else warn "교차 리뷰 CLI '$effc'가 없음 — dispatch.sh review가 실패한다"; fi
   for slot in ROLE_AUDIT ROLE_TASK ROLE_FAST; do
-    name=$(slot_cli "${!slot:-}")
-    [[ -n ${!slot:-} ]] && ! command -v "$name" >/dev/null && missing="$missing $slot($name)"
+    [[ -n ${!slot:-} ]] || continue
+    name=$(slot_cli "${!slot}")
+    if [[ $name == gemini ]]; then dep="$dep $slot"   # 예전 gemini 바이너리가 남아 있어도 지원 종료로 본다
+    elif ! command -v "$name" >/dev/null; then missing="$missing $slot($name)"; fi
   done
   [[ -z $missing ]] || warn "CLI가 없는 슬롯:$missing"
+  [[ -z $dep ]] || warn "지원 종료(Gemini CLI) 슬롯:$dep — antigravity/<model>(agy)로 바꾼다"
   # 고칠 방법: 설치된 CLI 중 메인과 다른 벤더로 슬롯을 바꾸는 예시
-  if [[ -n $missing || ( $eff != "$MAIN_VENDOR" && -z $(command -v "$eff") ) ]]; then
+  if [[ -n $missing || -n $dep || $effc == gemini || ( $effv != "$MAIN_VENDOR" && -z "$(command -v "$effc" 2>/dev/null || true)" ) ]]; then
     local alt=""
-    for c in $installed; do [[ $c != "$MAIN_VENDOR" ]] && { alt=$c; break; }; done
+    for c in $installed; do
+      [[ $c == agy ]] && c=antigravity   # 슬롯 provider 이름
+      [[ $(slot_vendor "$c/default") != "$MAIN_VENDOR" ]] && { alt=$c; break; }
+    done
     if [[ -n $alt ]]; then
       echo "       → .harness/models.local.env 예시 (설치된 $alt 사용):"
       echo "         ROLE_REVIEW=\"$alt/default:medium\"  ROLE_AUDIT=\"$alt/default:high\"  ROLE_TASK=\"$alt/default:medium\"  ROLE_FAST=\"$alt/default:low\""
     else
-      echo "       → 메인($MAIN_VENDOR)과 다른 벤더 CLI(claude·codex·gemini 중 하나)를 설치해야 교차 리뷰를 쓸 수 있다. 쓰지 않으면 dispatch.sh만 생략한다"
+      echo "       → 메인($MAIN_VENDOR)과 다른 벤더 CLI(claude·codex·agy 중 하나)를 설치해야 교차 리뷰를 쓸 수 있다. 쓰지 않으면 dispatch.sh만 생략한다"
     fi
   fi
 }

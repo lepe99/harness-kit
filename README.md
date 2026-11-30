@@ -1,7 +1,7 @@
 # harness-kit
 
-> **Claude Code · Codex · Gemini CLI로 실제 프로젝트를 개발할 때 쓰는 경량 운영 하네스**  
-> 버전 **v4.2.0** (2026-11-30) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`examples/`](./examples/) · [MIT](./LICENSE)
+> **Claude Code · Codex · Antigravity CLI(agy)로 실제 프로젝트를 개발할 때 쓰는 경량 운영 하네스**  
+> 버전 **v4.2.1** (2026-11-30) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`examples/`](./examples/) · [MIT](./LICENSE)
 
 별도 서버나 프레임워크 없이, **짧은 규칙 파일(111줄)과 쉘 스크립트**를 프로젝트에 복사해 바로 씁니다.  
 핵심 목표는 세 가지입니다. **토큰은 아끼고, 시크릿은 지키고, 에이전트가 짠 코드의 품질을 기계적으로 끌어올리는 것.**
@@ -91,7 +91,7 @@ cd <내_프로젝트> && ~/.cache/harness-kit/install.sh .
 ### 설치 후 초기 세팅 — AI에게 맡기기
 
 #### 기존 프로젝트에 붙일 때
-설치한 프로젝트에서 평소 쓰는 에이전트(Claude Code · Codex · Gemini CLI)를 열고 아래를 그대로 붙여 넣습니다.
+설치한 프로젝트에서 평소 쓰는 에이전트(Claude Code · Codex · Antigravity CLI)를 열고 아래를 그대로 붙여 넣습니다.
 
 ```text
 harness-kit 초기 세팅을 해 줘.
@@ -141,7 +141,7 @@ git add -A && git commit -m "chore: harness-kit 초기 세팅"
 스크립트가 많아 보이지만 **사람이 커밋마다 명령을 다 칠 필요는 없습니다.**  
 설치가 끝나면 각 AI CLI가 하네스 규칙(`AGENTS.md` + `.harness/HARNESS.md`)을 자동으로 읽고, **에이전트가 스스로 스크립트를 실행하며 일합니다.**
 
-- **Claude Code** → `CLAUDE.md` 자동 로드 / **Gemini CLI** → `GEMINI.md` 자동 로드 / **Codex** → `AGENTS.md` 자동 로드
+- **Claude Code** → `CLAUDE.md` 자동 로드 / **Codex** · **Antigravity CLI(agy)** → `AGENTS.md` 자동 로드 (Gemini CLI는 지원 종료)
 
 | 역할 | 하는 일 |
 |---|---|
@@ -151,7 +151,7 @@ git add -A && git commit -m "chore: harness-kit 초기 세팅"
 
 ```mermaid
 flowchart LR
-  M["메인 세션 1개<br/>Claude · Codex · Gemini"] -->|구현| C["scripts/check.sh<br/>린트·경계·테스트 (0토큰)"]
+  M["메인 세션 1개<br/>Claude · Codex · agy"] -->|구현| C["scripts/check.sh<br/>린트·경계·테스트 (0토큰)"]
   C -->|PASS| H["pre-commit 훅<br/>비밀 검사"]
   H --> K[("git commit")]
   K -->|"선택: dispatch.sh review"| R["다른 벤더 CLI<br/>비동기 · 읽기 전용 리뷰"]
@@ -231,11 +231,11 @@ scripts/env-check.sh                     # 3) 권한·유출·양식 점검 (FAI
 scripts/run-local.sh ./gradlew bootRun   # 4) 로컬 실행 시 그 프로세스에만 시크릿 주입
 ```
 
-### B. 메인 모델이 Codex/Gemini이거나 설치된 CLI가 다른 경우
+### B. 메인 모델이 Codex/Antigravity이거나 설치된 CLI가 다른 경우
 기본값은 메인 `claude` + 리뷰 `codex/default`입니다. `scripts/doctor.sh --cli`를 실행하면 현재 환경에 맞는 `.harness/models.local.env` 예시를 바로 알려 줍니다.
 ```bash
 # .harness/models.local.env (gitignore — 개인 환경에 맞게 덮어쓰기)
-MAIN_VENDOR="codex"                  # claude | codex | gemini
+MAIN_VENDOR="codex"                  # claude | codex | antigravity
 ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 검증
 ```
 
@@ -352,7 +352,7 @@ Lauren Tan의 Poteto Pyramid를 참고해, 반복되는 에이전트 실수는 �
 형식은 `"<provider>/<model>[:<thinking>]"`이며 `default`는 각 CLI의 기본(구독) 모델을 씁니다.
 ```bash
 # .harness/models.local.env 예시 — Codex를 메인으로 쓰는 경우
-MAIN_VENDOR="codex"                  # claude | codex | gemini
+MAIN_VENDOR="codex"                  # claude | codex | antigravity
 ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 리뷰
 ```
 - `ROLE_REVIEW`가 `MAIN_VENDOR`와 같은 벤더면 `ROLE_REVIEW_FALLBACK`으로 자동 전환합니다.
@@ -360,14 +360,17 @@ ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 리뷰
 - 300줄 또는 32KB(`DISPATCH_INLINE_MAX`·`DISPATCH_INLINE_BYTES`, 32KB ≈ 8~10K 토큰)를 넘는 diff는 **핵심 파일만 골라** 32KB 안에 첨부합니다(리뷰어가 `git diff`를 여러 번 부르는 왕복을 줄입니다).
   - 순서: ① 권한·보안·계약 파일(`PRIV_RE`·`CONTRACT_RE`) → ② 나머지 소스 → ③ 테스트(예산이 남을 때만). 문서·CI·스냅샷·바이너리는 첨부하지 않습니다. 같은 순위 안에서는 경로순이고, 예산에 안 맞는 파일은 건너뛰고 다음 파일을 넣습니다.
   - 첨부하지 못한 파일은 `(+추가 / -삭제)`와 함께 나열하고 "직접 확인할 것"을 안내합니다. 삭제가 많은 테스트 파일(테스트 약화 의심) → 소스 → 나머지 테스트 → 문서·CI 순이고, 최대 `DISPATCH_UNLISTED_MAX`(40)개까지 적습니다.
+  - **계측**: 리뷰를 띄울 때마다 첨부 방식(`full`·`selective`·`none`)·첨부 바이트·미첨부 수를 `.harness/metrics/dispatch.jsonl`에 남기고, 기본 `cli` 어댑터는 jq가 있으면 리뷰어의 턴·도구 호출·`git diff` 호출·토큰을 `reviewer-usage.jsonl`에 남깁니다(claude `--output-format stream-json`, codex `--json`, agy `stream-json`. paseo는 `review-status.sh --done` 때 `paseo logs`로 도구·`git diff` 호출 수만 — 토큰 합계는 주지 않음). `REVIEW_USAGE=0`이면 남기지 않습니다. `scripts/metrics.sh` 6절이 **슬롯(리뷰어)별로 나눠** 첨부 방식을 비교하므로, 예산(`DISPATCH_INLINE_BYTES`)을 바꿔 가며 실제 효과를 확인할 수 있습니다. 의사결정 레이어 없이도 동작합니다.
   - 실측(대형 커밋이 많은 프로젝트, 194커밋 중 91건이 16KB 상한 초과): 프로덕션 변경 줄 커버리지 중앙값이 16KB에서 40.7%, 32KB에서 100%(평균 79.6%)였습니다. 미첨부 파일은 어차피 리뷰어가 따로 읽어야 하고, 도구 호출마다 대화 전체가 다시 입력되므로 처음에 첨부하는 편이 대개 싸서 기본값을 32KB로 둡니다.
 
 ## 오케스트레이터 어댑터 (`ORCH_BACKEND`)
 기본값 `cli`는 외부 도구 없이 벤더 CLI를 **읽기 전용 백그라운드 프로세스**로 띄웁니다(전체 권한·bypass 모드 금지).
 - `claude/<model>`: `claude -p --permission-mode dontAsk --tools Read,Grep,Glob,Bash` (Read·Grep·Glob·git 조회만 허용)
 - `codex/<model>`: `codex exec --sandbox read-only --output-last-message <ID>.md.tmp`
-- `gemini/<model>`: `gemini -p --approval-mode default` (**실험적**)
-- 프롬프트는 권한 600 임시 파일 → stdin으로 전달하며, 정상 종료 + `판정:` 줄이 있을 때만 `<ID>.md`로 저장합니다. 새 도구는 `scripts/orch.d/<이름>.sh`에 함수 6개(`scripts/orch.sh` 주석)만 구현하면 됩니다.
+- `antigravity/<model>`(별칭 `agy/<model>`): `agy --mode plan --sandbox` + `--settings`로 읽기 명령(`git diff/log/show`·`grep`·`ls`·`cat`·`head`·`tail`·`wc`)만 허용(agy는 거부를 당하면 빈 응답으로 끝나므로 리뷰에 필요한 읽기 명령을 함께 허용), 프롬프트는 `--input-format stream-json`으로 표준 입력에 넘깁니다(jq 필요). plan 모드여야 작업 폴더 쓰기·목록 밖 명령이 비대화형에서 거부됩니다(기본 모드는 실행되므로 쓰지 않습니다). 모델이 claude·gpt면 교차 검증 벤더도 그쪽으로 봅니다.
+- `gemini/<model>`: Gemini CLI가 deprecated되어 **지원 종료**했습니다. `antigravity/<model>`로 바꿉니다(`MAIN_VENDOR="gemini"`는 `antigravity`로 간주).
+- **git 보호막**: git 읽기 명령에도 쓰기·명령 실행 옵션이 있어(`diff/log/show --output=<경로>`, `grep -O<명령>`·`--open-files-in-pager`), 실행기가 리뷰어 CLI의 PATH 맨 앞에 이를 거부하는 `git` 래퍼를 둡니다. git이 받아 주는 긴 옵션 축약(`--op=…`)과 짧은 옵션 묶음(`-nO…`)까지 막습니다(agy `--sandbox`는 작업 폴더 밖 쓰기를 막지 못했다 — 실측. claude는 CLI가 스스로 거부했다).
+- 프롬프트는 권한 600 임시 파일 → stdin으로 전달하며, 정상 종료 + `판정:` 줄이 있을 때만 `<ID>.md`로 저장합니다. 새 도구는 `scripts/orch.d/<이름>.sh`에 함수 6개(`scripts/orch.sh` 주석)만 구현하면 됩니다. 사용량 기록은 선택 함수 `orch_usage`로 붙입니다(paseo 구현).
 
 ## 보안
 비밀 값은 **저장소 밖 파일 하나**(`../.secrets/<repo>.env`, 폴더 700 / 파일 600)에만 두고, 저장소에는 값이 빈 `.env.example`만 커밋합니다.
@@ -385,7 +388,7 @@ ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 리뷰
 
 - **보안 한계**: 1층은 실수 방지용(간접 읽기 미차단)이므로 0층 격리가 기본입니다. 기존 `.claude/settings.json`이 있으면 `deny` 항목을 직접 합치세요. `smoke.d/`와 `harness.conf` 변경은 `gate-commit.sh`가 `high`로 분류합니다.
 - **업데이트 (`install.sh . --update`)**: 키트 소유 파일(`scripts/` 중 `smoke.d/` 제외, `.githooks/`, `.harness/HARNESS.md`, 기본 템플릿 4개)만 `.bak` 백업 후 갱신하고, 사용자 파일(`AGENTS.md`·`harness.conf`·`NEXT.md`·`models.env`·`.claude/settings.json`·`.env.example`·`smoke.d/`)은 건드리지 않습니다.
-- **커밋할 파일**: `AGENTS.md`·`CLAUDE.md`·`GEMINI.md`·`harness.conf`·`.harness/models.env`·`.harness/templates/`·`.env.example`·`.githooks/` (리뷰어가 worktree에서 읽음). 상시 로드 문서(`AGENTS.md` + `HARNESS.md`)는 111줄 / 10,785B 이하 유지.
+- **커밋할 파일**: `AGENTS.md`·`CLAUDE.md`·`harness.conf`·`.harness/models.env`·`.harness/templates/`·`.env.example`·`.githooks/` (리뷰어가 worktree에서 읽음). 상시 로드 문서(`AGENTS.md` + `HARNESS.md`)는 111줄 / 10,785B 이하 유지.
 
 </details>
 

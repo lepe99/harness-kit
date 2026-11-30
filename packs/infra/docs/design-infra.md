@@ -8,7 +8,7 @@
   - Kubernetes: `<view ClusterRole에 묶인 kubeconfig 컨텍스트>`
   - 레지스트리: 푸시 권한이 없는 토큰(또는 없음)
 - **쓰기 가능한 자격증명은 사람 쉘에만** 둔다(별도 프로파일·별도 터미널). 에이전트 세션에서 그 프로파일로 전환하지 않는다.
-- `.claude/settings.infra.example.json`의 deny 목록은 **실수 방지용 보조 장치**다. Claude Code에만 적용되고(Codex·Gemini 메인 세션에는 효과 없음), `bash -c "..."`·`make deploy`·스크립트 안의 호출처럼 명령 이름을 직접 쓰지 않는 경로는 막지 못한다. 경계는 자격증명으로 만든다.
+- `.claude/settings.infra.example.json`의 deny 목록은 **실수 방지용 보조 장치**다. Claude Code에만 적용되고(Codex·agy 메인 세션에는 효과 없음), `bash -c "..."`·`make deploy`·스크립트 안의 호출처럼 명령 이름을 직접 쓰지 않는 경로는 막지 못한다. 경계는 자격증명으로 만든다.
 
 ## 2. 읽기 전용 검사 vs 파괴적 적용
 | 구분 | 명령 | 누가 |

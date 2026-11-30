@@ -1,6 +1,6 @@
 # NEXT — 진행 상태 (인수인계 문서)
 
-> 새 세션은 이 파일만 읽고 시작한다(AGENTS.md·HARNESS.md는 CLAUDE.md·GEMINI.md로 자동 로드, Codex는 AGENTS.md 안내대로 HARNESS.md를 읽는다). 설계 문서는 필요한 절만 읽는다.
+> 새 세션은 이 파일만 읽고 시작한다(AGENTS.md·HARNESS.md는 CLAUDE.md로 자동 로드, Codex·agy는 AGENTS.md 안내대로 HARNESS.md를 읽는다). 설계 문서는 필요한 절만 읽는다.
 > 태스크를 끝낼 때마다 체크박스와 진행 기록을 갱신한다.
 
 - 브랜치: `<feature/...>`  ← 마무리는 PR(HARNESS.md 6절)

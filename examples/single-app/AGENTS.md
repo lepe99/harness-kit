@@ -1,7 +1,7 @@
-# AGENTS.md — 프로젝트 규칙 (Claude·Codex·Gemini 공용)
+# AGENTS.md — 프로젝트 규칙 (Claude·Codex·agy 공용)
 
 > 예약 서비스 API(Spring Boot 3, Java 21, MySQL 8). 운영 규칙은 `.harness/HARNESS.md`에 있다.
-> **AGENTS.md만 자동으로 읽는 도구(Codex 등)로 메인 세션을 돌리면, 작업 전에 `.harness/HARNESS.md`도 읽는다.**
+> **AGENTS.md만 자동으로 읽는 도구(Codex·agy)로 메인 세션을 돌리면, 작업 전에 `.harness/HARNESS.md`도 읽는다.**
 > **150줄 이내**로 유지한다. 긴 명세·실측 로그는 `docs/`로, 날짜별 변경 이력은 NEXT.md 진행 기록으로 뺀다.
 
 ## 0. 경로

@@ -71,6 +71,7 @@ case ${1:-} in
     ID=${2:-}; [[ -n $ID ]] || die "사용법: --done <ID>"
     [[ -f "$REVIEWS/$ID.md" ]] || rescue "$ID" "$(field "$ID" 3)" || die "$ID 결과 파일이 없음 (포기하려면 --drop)"
     record_review "$ID" "$REVIEWS/$ID.md"
+    if declare -F orch_usage >/dev/null; then orch_usage "$(field "$ID" 4)" "$ID" || true; fi   # paseo 등: 리뷰어 사용량(선택 계약)
     mkdir -p "$REVIEWS/done"; mv "$REVIEWS/$ID.md" "$REVIEWS/done/"; orch_archive "$(field "$ID" 4)"; forget "$ID"
     echo "$ID → done/"; exit 0 ;;
   --drop)

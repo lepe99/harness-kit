@@ -4,6 +4,8 @@
 # 입력: .harness/metrics/decisions.jsonl(gate-commit.sh·review-status.sh) + reviews.jsonl(review-status.sh --done). 리뷰 ID로 연결한다.
 # 출력: ① 호출 현황(폴백 사유·지연·토큰) ② 규칙과 Jev 판단 차이 ③ 하향 안전성(하향 제안 커밋의 BLOCKER·MAJOR)
 #       ④ 승격 효과 ⑤ 질문별 애매(unsure) 비율. 리뷰어 쪽 절감 토큰은 추정하지 않는다(건수만).
+#       ⑥ 슬롯·첨부 방식(full·selective·none)별 리뷰어 사용량: dispatch.jsonl(dispatch.sh) + reviewer-usage.jsonl(cli 어댑터·paseo, jq 있을 때)
+#          — 턴·도구 호출·git diff 호출·토큰. 의사결정 레이어를 쓰지 않아도(DECIDER_PROVIDER=none) 나온다.
 # jq가 필요하다. 기록이 없으면 안내만 하고 정상 종료한다.
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
@@ -16,9 +18,12 @@ case ${1:-} in
 esac
 command -v jq >/dev/null || die "jq 없음 — metrics.sh는 jq가 필요하다"
 DEC="$HARNESS/metrics/decisions.jsonl"; REV="$HARNESS/metrics/reviews.jsonl"
-[[ -s $DEC ]] || { echo "기록 없음: .harness/metrics/decisions.jsonl — dispatch.sh review(의사결정 레이어 켬)가 기록을 남긴다"; exit 0; }
+DISP="$HARNESS/metrics/dispatch.jsonl"; USE="$HARNESS/metrics/reviewer-usage.jsonl"
+[[ -s $DEC || -s $DISP ]] || { echo "기록 없음: .harness/metrics/ — dispatch.sh review가 기록을 남긴다(1~5절은 의사결정 레이어를 켰을 때)"; exit 0; }
 
 lines() { [[ -f $1 ]] && jq -cR 'fromjson? | select(type == "object")' "$1" 2>/dev/null; return 0; }
+if [[ ! -s $DEC ]]; then echo "의사결정 레이어 기록 없음(DECIDER_PROVIDER=none) — 1~5절 생략"
+else
 jq -rn --slurpfile d <(lines "$DEC") --slurpfile r <(lines "$REV") \
    --slurpfile q <(cat "$ROOT/scripts/gate-questions.json" 2>/dev/null || echo '{"questions":[]}') --arg want "$WANT" '
   def pct(a; b): if b == 0 then "-" else "\((a * 1000 / b | floor) / 10)%" end;
@@ -67,4 +72,31 @@ jq -rn --slurpfile d <(lines "$DEC") --slurpfile r <(lines "$REV") \
         | "   \($qq.id): \(pct($u; $ps | length)) (\($u)/\($ps | length))" ),
       "",
       "참고: 리뷰어 쪽 절감 토큰은 추정하지 않는다(하향·생략 건수만). enforce 전환 기준은 README \"의사결정 레이어\"."
+    ] | .[]'
+fi
+
+# 6절: 슬롯(리뷰어)·첨부 방식별 리뷰어 사용량 (같은 ID는 마지막 기록, 사용량은 결과가 도착한(ok) 마지막 기록)
+#   리뷰어마다 토큰 체계·시스템 프롬프트 크기가 달라 슬롯이 다른 리뷰끼리는 평균을 내지 않는다.
+[[ -s $DISP ]] || exit 0
+echo
+jq -rn --slurpfile d <(lines "$DISP") --slurpfile u <(lines "$USE") --slurpfile r <(lines "$REV") '
+  def pct(a; b): if b == 0 then "-" else "\((a * 1000 / b | floor) / 10)%" end;
+  def avg(xs): if (xs | length) == 0 then "-" else ((xs | add) / (xs | length) * 10 | floor) / 10 | tostring end;
+  (reduce $u[] as $x ({}; if $x.ok == true then . + {($x.id): $x} else . end)) as $use
+  | (reduce $r[] as $x ({}; . + {($x.id): $x})) as $rev
+  | (reduce $d[] as $x ({}; . + {($x.id): $x}) | [.[]]) as $disp
+  | [ "6. 슬롯·첨부 방식별 리뷰어 사용량 (리뷰 \($disp | length)건, 사용량 기록 \([$disp[] | select($use[.id] != null)] | length)건, 리뷰 완료 \([$disp[] | select($rev[.id] != null)] | length)건)",
+      "   예산: " + ([$disp | group_by(.budget)[] | "\(.[0].budget)B=\(length)건"] | join(" ")),
+      ( $disp | group_by(.slot)[] | . as $sg
+        | "   [\($sg[0].slot)]",
+          ( $sg | group_by(.inline)[] | . as $g
+            | ($g | map($use[.id] // empty)) as $us
+            | ($g | map($rev[.id] // empty)) as $rs
+            | "     \($g[0].inline): \($g | length)건 · 첨부 평균 \(avg($g | map(.attached_bytes)))B · 미첨부 평균 \(avg($g | map(.unlisted_n)))개"
+              + " | 리뷰어(\($us | length)건): 턴 \(avg($us | map(.num_turns // empty))) · 도구 \(avg($us | map(.tool_calls // empty))) · git diff \(avg($us | map(.diff_calls // empty)))"
+              + " · 입력 토큰 \(avg($us | map(.input_total // empty))) · 출력 \(avg($us | map(.output_tokens // empty)))"
+              + " | BLOCKER·MAJOR 있는 리뷰 \(pct($rs | map(select((.blocker_n + .major_n) > 0)) | length; $rs | length))" ) ),
+      ( [$disp | group_by(.slot)[] | select(all(.[]; $use[.id] == null)) | "\(.[0].slot)(\(length)건)"] as $none
+        | if ($none | length) > 0 then "   사용량 기록 없음: \($none | join(", ")) — jq 없음·REVIEW_USAGE=0·결과 미도착이거나 기록을 지원하지 않는 리뷰어" else empty end ),
+      "   참고: 입력 토큰 = 리뷰어가 처리한 입력 합계(캐시 포함). paseo 리뷰어는 토큰 합계를 주지 않아 \"-\"(도구·git diff 수만)."
     ] | .[]'

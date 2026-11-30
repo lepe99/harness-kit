@@ -134,12 +134,28 @@ load_models() {
   [[ -f $HARNESS/models.local.env ]] && source "$HARNESS/models.local.env"
   eval "$_saved"
   MAIN_VENDOR=${MAIN_VENDOR:-claude}
+  [[ $MAIN_VENDOR == gemini ]] && MAIN_VENDOR=antigravity   # Gemini CLI는 지원 종료 → Antigravity(agy)
   ORCH_BACKEND=${ORCH_BACKEND:-cli}
   DECIDER_PROVIDER=${DECIDER_PROVIDER:-none}
   DECIDER_TIMEOUT_SEC=${DECIDER_TIMEOUT_SEC:-5}
   DECIDER_MODE=${DECIDER_MODE:-shadow}
   case $DECIDER_MODE in shadow|escalate|enforce) ;; *) echo "경고: 모르는 DECIDER_MODE '$DECIDER_MODE' → shadow" >&2; DECIDER_MODE=shadow ;; esac
 }
+
+# slot_vendor <슬롯>: 교차 검증 기준 벤더(claude | codex | antigravity | <provider>). "<provider>/<model>[:<thinking>]"
+#   antigravity(agy)는 다른 회사 모델도 띄우므로 모델 이름으로 claude·gpt를 가린다. 예전 gemini·google 슬롯은 antigravity로 본다.
+slot_vendor() {
+  local p=${1%%/*} m=${1#*/}
+  case $p in
+    claude|anthropic) echo claude; return ;;
+    codex|openai) echo codex; return ;;
+    antigravity|agy|gemini|google)
+      case $m in *claude*) echo claude ;; *gpt*|*codex*) echo codex ;; *) echo antigravity ;; esac; return ;;
+  esac
+  case $m in *claude*) echo claude ;; *gpt*|*codex*) echo codex ;; *gemini*) echo antigravity ;; *) echo "$p" ;; esac
+}
+# slot_cli <슬롯>: 그 슬롯을 띄우는 cli 어댑터 명령 이름(claude | codex | agy | <provider>)
+slot_cli() { case ${1%%/*} in claude|anthropic) echo claude ;; codex|openai) echo codex ;; antigravity|agy) echo agy ;; *) echo "${1%%/*}" ;; esac; }
 
 # json_str <문자열>: JSON 문자열 리터럴(따옴표 포함)로 출력한다. jq 없이 쓴다.
 json_str() {

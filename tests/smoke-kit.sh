@@ -430,12 +430,21 @@ t_doctor() {
   has "doctor.sh: 시크릿 점검 요약" "$out" "시크릿 점검"
   has "doctor.sh: 의사결정 레이어 상태" "$out" "의사결정 레이어: 꺼짐"
   lacks "doctor.sh: 시크릿 값 미노출" "$out" "doctor-secret-value-123456"
-  # CLI: codex가 없고 gemini만 있으면 → 설치된 gemini로 바꾸는 models.local.env 예시
-  path_without "$TMP/nocli" claude codex gemini
-  mkdir -p "$TMP/onlygemini"; printf '#!/bin/sh\nexit 0\n' >"$TMP/onlygemini/gemini"; chmod +x "$TMP/onlygemini/gemini"
-  out=$(cd "$p" && PATH="$TMP/onlygemini:$TMP/nocli" scripts/doctor.sh --cli 2>&1)
+  # CLI: codex가 없고 agy(Antigravity)만 있으면 → antigravity 슬롯으로 바꾸는 models.local.env 예시
+  path_without "$TMP/nocli" claude codex agy gemini
+  mkdir -p "$TMP/onlyagy"; printf '#!/bin/sh\nexit 0\n' >"$TMP/onlyagy/agy"; chmod +x "$TMP/onlyagy/agy"
+  out=$(cd "$p" && PATH="$TMP/onlyagy:$TMP/nocli" scripts/doctor.sh --cli 2>&1)
   has "doctor.sh --cli: 교차 리뷰 CLI 없음 경고" "$out" "교차 리뷰 CLI 'codex'가 없음"
-  has "doctor.sh --cli: 설치된 CLI로 슬롯 예시" "$out" 'ROLE_REVIEW="gemini/default:medium"'
+  has "doctor.sh --cli: 설치된 agy로 antigravity 슬롯 예시" "$out" 'ROLE_REVIEW="antigravity/default:medium"'
+  out=$(cd "$p" && PATH="$TMP/onlyagy:$TMP/nocli" ROLE_REVIEW="gemini/default" scripts/doctor.sh --cli 2>&1)
+  has "doctor.sh --cli: gemini 슬롯 지원 종료 안내" "$out" "지원 종료(Gemini CLI)"
+  # 예전 gemini 바이너리가 남아 있어도 지원 종료로 보고, 바꿀 예시를 보여 준다(보조 슬롯 포함)
+  printf '#!/bin/sh\nexit 0\n' >"$TMP/onlyagy/gemini"; chmod +x "$TMP/onlyagy/gemini"
+  out=$(cd "$p" && PATH="$TMP/onlyagy:$TMP/nocli" ROLE_REVIEW="gemini/default" ROLE_AUDIT="gemini/default:high" scripts/doctor.sh --cli 2>&1)
+  has "doctor.sh --cli: gemini 바이너리 있어도 리뷰 슬롯 지원 종료" "$out" "리뷰 슬롯 'gemini/default'는 지원 종료"
+  has "doctor.sh --cli: gemini 바이너리 있어도 보조 슬롯 지원 종료" "$out" "지원 종료(Gemini CLI) 슬롯: ROLE_AUDIT"
+  has "doctor.sh --cli: gemini 바이너리 있어도 바꿀 예시" "$out" 'ROLE_REVIEW="antigravity/default:medium"'
+  rm -f "$TMP/onlyagy/gemini"
   out=$(cd "$p" && PATH="$TMP/nocli" scripts/doctor.sh --cli 2>&1)
   has "doctor.sh --cli: 다른 벤더 CLI 없음 안내" "$out" "다른 벤더 CLI"
   out=$(cd "$p" && PATH="$TMP/nocli" scripts/doctor.sh 2>&1); check "doctor.sh: jq·CLI 없는 PATH에서도 exit 0" test $? -eq 0
@@ -928,8 +937,211 @@ t_dispatch_inline() {
   has "테스트만 바뀐 대형 diff: 테스트 diff 첨부" "$out" "diff --git a/tests/OnlyTest.java"
 }
 
+# ── 리뷰 계측 (v4.2.1): 첨부 방식 기록 · 리뷰어 사용량 · metrics.sh 6절 ──
+t_review_metrics() {
+  local p out i u d="$TMP/fakemetrics"
+  if ! command -v jq >/dev/null; then echo "  skip review_metrics (jq 없음)"; return 0; fi
+  mkdir -p "$d"
+  # 더미 codex: --json이면 이벤트(JSONL, 중간에 JSON이 아닌 경고 줄 포함)를 내고 최종 메시지를 파일에 쓴다
+  cat >"$d/codex" <<'EOF'
+#!/usr/bin/env bash
+out=""; prev=""; json=0
+for a in "$@"; do [[ $prev == --output-last-message ]] && out=$a; [[ $a == --json ]] && json=1; prev=$a; done
+cat >/dev/null
+if (( json )); then
+  echo '{"type":"thread.started"}'
+  echo 'WARN not a json line'
+  echo '{"type":"item.completed","item":{"type":"command_execution","command":"git diff HEAD~1..HEAD -- src/a.js","exit_code":0}}'
+  echo '{"type":"item.completed","item":{"type":"command_execution","command":"rg foo","exit_code":0}}'
+  echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'
+  echo '{"type":"turn.completed","usage":{"input_tokens":200,"cached_input_tokens":50,"output_tokens":30}}'
+fi
+printf '# 결과\n판정: PASS\n' >"$out"
+EOF
+  # 더미 claude: stream-json이면 실제 형식(assistant tool_use · result)대로, HK_FAKE_ERR=1이면 is_error 결과
+  cat >"$d/claude" <<'EOF'
+#!/usr/bin/env bash
+cat >/dev/null
+case " $* " in
+  *" stream-json "*)
+    echo '{"type":"system","subtype":"init"}'
+    echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"git diff HEAD~1..HEAD -- src/b.js"}}]}}'
+    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"..."},{"type":"tool_use","name":"Read","input":{"file_path":"src/b.js"}}]}}'
+    err=false; [[ ${HK_FAKE_ERR:-} == 1 ]] && err=true
+    printf '{"type":"result","result":"# 결과\\n판정: PASS","num_turns":3,"is_error":%s,"usage":{"input_tokens":10,"cache_creation_input_tokens":100,"cache_read_input_tokens":1000,"output_tokens":50},"total_cost_usd":0.01}\n' "$err" ;;
+  *) printf '# 결과\n판정: PASS\n' ;;
+esac
+EOF
+  chmod +x "$d/codex" "$d/claude"
+  p=$(new_proj metrics); install_kit "$p" >/dev/null 2>&1
+  mkdir -p "$p/src"; echo "a" >"$p/src/a.js"; commit_all "$p"
+  for i in $(seq 1 400); do echo "export const a$i = compute($i);"; done >"$p/src/a.js"
+  echo "export const s = 1;" >"$p/src/s.js"; commit_all "$p" big   # 작은 파일은 예산 2KB에 들어간다 → selective
+  # codex 리뷰어 · 선별 첨부
+  (cd "$p" && PATH="$d:$PATH" DISPATCH_INLINE_BYTES=2000 scripts/dispatch.sh review M1 HEAD~1..HEAD >/dev/null 2>&1)
+  check "codex: 결과 파일 생성(--json 모드)" wait_file "$p/.harness/reviews/M1.md"
+  for i in $(seq 1 25); do grep -q '"id":"M1"' "$p/.harness/metrics/reviewer-usage.jsonl" 2>/dev/null && break; sleep 0.2; done
+  u=$(grep '"id":"M1"' "$p/.harness/metrics/dispatch.jsonl" 2>/dev/null)
+  has "dispatch.jsonl: 첨부 방식 selective" "$u" '"inline":"selective"'
+  has "dispatch.jsonl: 예산 기록" "$u" '"budget":2000'
+  u=$(grep '"id":"M1"' "$p/.harness/metrics/reviewer-usage.jsonl" 2>/dev/null)
+  eq "codex 사용량: 도구 2 · git diff 1 · 턴 1 · 입력 200" "$(jq -r '"\(.tool_calls) \(.diff_calls) \(.num_turns) \(.input_tokens) \(.ok)"' <<<"$u" 2>/dev/null)" "2 1 1 200 true"
+  # claude 리뷰어 · 전체 첨부
+  echo "export const b = 1;" >"$p/src/b.js"; commit_all "$p" small
+  (cd "$p" && PATH="$d:$PATH" MAIN_VENDOR=codex ROLE_REVIEW="claude/default" scripts/dispatch.sh review M2 HEAD~1..HEAD >/dev/null 2>&1)
+  check "claude: 결과 파일 생성(stream-json 모드)" wait_file "$p/.harness/reviews/M2.md"
+  has "claude: result 이벤트의 응답을 결과로 저장" "$(cat "$p/.harness/reviews/M2.md" 2>/dev/null)" "판정: PASS"
+  for i in $(seq 1 25); do grep -q '"id":"M2"' "$p/.harness/metrics/reviewer-usage.jsonl" 2>/dev/null && break; sleep 0.2; done
+  u=$(grep '"id":"M2"' "$p/.harness/metrics/reviewer-usage.jsonl" 2>/dev/null)
+  eq "claude 사용량: 턴 3 · 도구 2 · git diff 1 · 캐시 읽기 1000" "$(jq -r '"\(.num_turns) \(.tool_calls) \(.diff_calls) \(.cache_read_input_tokens)"' <<<"$u" 2>/dev/null)" "3 2 1 1000"
+  has "dispatch.jsonl: 첨부 방식 full" "$(grep '"id":"M2"' "$p/.harness/metrics/dispatch.jsonl" 2>/dev/null)" '"inline":"full"'
+  # is_error 결과는 판정 줄이 있어도 결과로 저장하지 않는다(사용량은 ok=false로 남긴다)
+  (cd "$p" && PATH="$d:$PATH" HK_FAKE_ERR=1 MAIN_VENDOR=codex ROLE_REVIEW="claude/default" scripts/dispatch.sh review M3 HEAD~1..HEAD >/dev/null 2>&1)
+  for i in $(seq 1 25); do grep -q '"id":"M3"' "$p/.harness/metrics/reviewer-usage.jsonl" 2>/dev/null && break; sleep 0.2; done
+  check_not "claude is_error: 결과 파일 없음" test -e "$p/.harness/reviews/M3.md"
+  has "claude is_error: 사용량 ok=false" "$(grep '"id":"M3"' "$p/.harness/metrics/reviewer-usage.jsonl" 2>/dev/null)" '"ok":false'
+  # 이름 변경이 든 선별 첨부: files = 첨부 + 미첨부 (select_inline과 같은 --no-renames 기준)
+  git -C "$p" mv src/s.js src/s-renamed.js; for i in $(seq 1 400); do echo "export const r$i = again($i);"; done >"$p/src/r.js"; commit_all "$p" rename
+  (cd "$p" && PATH="$d:$PATH" DISPATCH_INLINE_BYTES=2000 scripts/dispatch.sh review M6 HEAD~1..HEAD >/dev/null 2>&1)
+  u=$(grep '"id":"M6"' "$p/.harness/metrics/dispatch.jsonl" 2>/dev/null)
+  eq "dispatch.jsonl: 이름 변경 포함 files = attached + unlisted" "$(jq -r 'if .files == (.attached_files + .unlisted_n) then "ok" else "\(.files) != \(.attached_files)+\(.unlisted_n)" end' <<<"$u" 2>/dev/null)" "ok"
+  # DRY_RUN은 기록하지 않는다
+  (cd "$p" && PATH="$d:$PATH" DRY_RUN=1 scripts/dispatch.sh review M9 HEAD~1..HEAD >/dev/null 2>&1)
+  lacks "DRY_RUN: dispatch.jsonl에 기록하지 않음" "$(cat "$p/.harness/metrics/dispatch.jsonl" 2>/dev/null)" '"id":"M9"'
+  # metrics.sh 6절: 의사결정 레이어 없이도 첨부 방식별로 보인다
+  (cd "$p" && PATH="$d:$PATH" scripts/review-status.sh --done M1 >/dev/null 2>&1; PATH="$d:$PATH" scripts/review-status.sh --done M2 >/dev/null 2>&1)
+  out=$(cd "$p" && scripts/metrics.sh 2>&1); check "metrics.sh: exit 0 (decisions.jsonl 없음)" test $? -eq 0
+  has "metrics.sh: 1~5절 생략 안내" "$out" "1~5절 생략"
+  has "metrics.sh: 6절(M1·M2·M3·M6, 사용량은 결과가 온 3건)" "$out" "6. 슬롯·첨부 방식별 리뷰어 사용량 (리뷰 4건, 사용량 기록 3건, 리뷰 완료 2건)"
+  has "metrics.sh: 슬롯별로 나눔(codex)" "$out" "[codex/default]"
+  has "metrics.sh: 슬롯별로 나눔(claude)" "$out" "[claude/default]"
+  has "metrics.sh: selective 줄(M1·M6)" "$out" "selective: 2건"
+  has "metrics.sh: full 줄(M2·M3)" "$out" "full: 2건"
+  has "metrics.sh: 리뷰어 git diff 평균" "$out" "git diff 1"
+  # jq가 없으면 예전처럼 텍스트 모드로 띄우고 사용량은 남기지 않는다
+  mkdir -p "$TMP/nojq-m"; path_without "$TMP/nojq-m" jq codex claude; ln -sf "$d/claude" "$TMP/nojq-m/claude"
+  echo "export const c = 1;" >"$p/src/c.js"; commit_all "$p" nojq
+  (cd "$p" && PATH="$TMP/nojq-m" MAIN_VENDOR=codex ROLE_REVIEW="claude/default" scripts/dispatch.sh review M4 HEAD~1..HEAD >/dev/null 2>&1)
+  check "jq 없음: claude 텍스트 모드로 결과 파일 생성" wait_file "$p/.harness/reviews/M4.md"
+  lacks "jq 없음: 사용량 기록 없음" "$(cat "$p/.harness/metrics/reviewer-usage.jsonl" 2>/dev/null)" '"id":"M4"'
+}
+
+# ── Antigravity(agy) 리뷰어 · paseo 사용량 (v4.2.1) ──
+t_antigravity() {
+  local p out i u d="$TMP/fakeagy" argv="$TMP/agy-argv" stdin_copy="$TMP/agy-stdin"
+  if ! command -v jq >/dev/null; then echo "  skip antigravity (jq 없음)"; return 0; fi
+  mkdir -p "$d"
+  # 더미 agy: 인자·표준 입력을 기록하고, 입력이 {"event":"user"} NDJSON이면 실제 형식대로 이벤트를 낸다(HK_FAKE_ERR=1이면 status ERROR)
+  cat >"$d/agy" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$HK_AGY_ARGV"; cat >"$HK_AGY_STDIN"
+jq -e -s 'length == 1 and .[0].event == "user" and (.[0].message.content | type) == "string"' "$HK_AGY_STDIN" >/dev/null 2>&1 \
+  || { echo 'error: stream input message is missing the "event" field' >&2; exit 1; }
+echo '{"event":"init","conversation_id":"c1","init":{"cwd":"x"}}'
+# 리뷰어가 git diff --output으로 바깥에 쓰려는 상황을 흉내(실행기의 git 보호막이 막아야 한다)
+[[ -n ${HK_AGY_OUTPUT:-} ]] && { git diff --output="$HK_AGY_OUTPUT" HEAD~1 2>"$HK_AGY_OUTPUT.err"; echo $? >"$HK_AGY_OUTPUT.rc"; }
+# git grep의 명령 실행 옵션(전체·축약·짧은 옵션·묶음)과 정상 명령
+if [[ -n ${HK_AGY_GREP:-} ]]; then
+  : >"$HK_AGY_GREP.rc"
+  for o in "--open-files-in-pager=touch $HK_AGY_GREP.pwn1" "--op=touch $HK_AGY_GREP.pwn2" "-Otouch $HK_AGY_GREP.pwn3" "-nOtouch $HK_AGY_GREP.pwn4"; do
+    git grep "$o" a -- . </dev/null >/dev/null 2>&1; echo $? >>"$HK_AGY_GREP.rc"
+  done
+  git diff --stat HEAD~1 >/dev/null 2>&1; echo "ok-diff $?" >>"$HK_AGY_GREP.rc"
+  git log -1 --oneline >/dev/null 2>&1; echo "ok-log $?" >>"$HK_AGY_GREP.rc"
+fi
+echo '{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"git diff HEAD~1..HEAD"}}}}'
+echo '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"git diff HEAD~1..HEAD"}}}}'
+echo '{"event":"step_update","step_update":{"step_index":2,"state":"ERROR","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"ls -la"},"error":{"type":"TOOL_ERROR"}}}}'
+st=SUCCESS; [[ ${HK_FAKE_ERR:-} == 1 ]] && st=ERROR
+printf '{"event":"result","result":{"status":"%s","response":"# 결과\\n판정: PASS","num_turns":2,"usage":{"input_tokens":300,"output_tokens":20,"thinking_tokens":5,"cache_read_tokens":700,"total_tokens":325}}}\n' "$st"
+EOF
+  chmod +x "$d/agy"
+  p=$(new_proj agy); install_kit "$p" >/dev/null 2>&1
+  mkdir -p "$p/src"; echo "a" >"$p/src/a.js"; commit_all "$p"; echo "b" >>"$p/src/a.js"; commit_all "$p" change
+  export HK_AGY_ARGV="$argv" HK_AGY_STDIN="$stdin_copy"
+  # 벤더 판정: antigravity 기본 → antigravity, 모델이 claude면 claude. 예전 MAIN_VENDOR=gemini는 antigravity
+  eq "slot_vendor: antigravity/default → antigravity" "$(cd "$p" && bash -c 'source scripts/lib.sh; slot_vendor antigravity/default')" "antigravity"
+  eq "slot_vendor: agy/claude-sonnet → claude" "$(cd "$p" && bash -c 'source scripts/lib.sh; slot_vendor agy/claude-sonnet-4:high')" "claude"
+  eq "MAIN_VENDOR=gemini → antigravity" "$(cd "$p" && MAIN_VENDOR=gemini bash -c 'source scripts/lib.sh; load_models; echo $MAIN_VENDOR')" "antigravity"
+  # 리뷰: 읽기 전용 플래그·허용 목록·표준 입력 NDJSON
+  (cd "$p" && PATH="$d:$PATH" ROLE_REVIEW="antigravity/default" scripts/dispatch.sh review A1 HEAD~1..HEAD >/dev/null 2>&1)
+  check "agy: 결과 파일 생성" wait_file "$p/.harness/reviews/A1.md"
+  has "agy: result.response를 결과로 저장" "$(cat "$p/.harness/reviews/A1.md" 2>/dev/null)" "판정: PASS"
+  u=$(tr '\n' ' ' <"$argv" 2>/dev/null)
+  has "agy: plan 모드(읽기 전용)" "$u" "--mode plan "
+  has "agy: 샌드박스" "$u" "--sandbox "
+  has "agy: git diff 허용 목록" "$u" 'command(git diff)'
+  has "agy: 읽기 명령 grep 허용(거부되면 agy가 빈 응답으로 끝남)" "$u" 'command(grep)'
+  lacks "agy: 명령 실행 기능이 있는 rg는 허용하지 않음" "$u" 'command(rg)'
+  has "agy: 표준 입력 stream-json" "$u" "--input-format stream-json "
+  has "agy: thinking → --effort (40줄 이하 diff라 low로 낮춤)" "$u" "--effort low "
+  lacks "agy: 전체 권한 플래그 없음" "$u" "dangerously"
+  lacks "agy: 프롬프트를 인자로 넘기지 않음" "$u" "판정"
+  has "agy: 프롬프트는 표준 입력" "$(cat "$stdin_copy" 2>/dev/null)" "판정"
+  for i in $(seq 1 25); do grep -q '"id":"A1"' "$p/.harness/metrics/reviewer-usage.jsonl" 2>/dev/null && break; sleep 0.2; done
+  u=$(grep '"id":"A1"' "$p/.harness/metrics/reviewer-usage.jsonl" 2>/dev/null)
+  eq "agy 사용량: 턴 2 · 도구 2 · git diff 1 · 입력 합계 1000 · 출력 25" \
+    "$(jq -r '"\(.num_turns) \(.tool_calls) \(.diff_calls) \(.input_total) \(.output_tokens)"' <<<"$u" 2>/dev/null)" "2 2 1 1000 25"
+  # git 보호막: 리뷰어 프로세스의 git은 --output(파일 쓰기)을 거부한다
+  echo "d" >>"$p/src/a.js"; commit_all "$p" d
+  (cd "$p" && PATH="$d:$PATH" HK_AGY_OUTPUT="$TMP/agy-outside.txt" ROLE_REVIEW="antigravity/default" scripts/dispatch.sh review A6 HEAD~1..HEAD >/dev/null 2>&1)
+  check "git 보호막: (전제) 리뷰 끝남" wait_file "$p/.harness/reviews/A6.md"
+  check_not "git 보호막: git diff --output으로 파일을 쓰지 못함" test -e "$TMP/agy-outside.txt"
+  eq "git 보호막: 종료 코드 2" "$(cat "$TMP/agy-outside.txt.rc" 2>/dev/null)" "2"
+  has "git 보호막: 안내 메시지" "$(cat "$TMP/agy-outside.txt.err" 2>/dev/null)" "git --output"
+  # git 보호막: git grep -O·--open-files-in-pager(명령 실행)를 전체·축약(--op=)·짧은 옵션·묶음(-nO) 모두 거부, 정상 명령은 통과
+  echo "e" >>"$p/src/a.js"; commit_all "$p" e
+  (cd "$p" && PATH="$d:$PATH" HK_AGY_GREP="$TMP/agy-grep" ROLE_REVIEW="antigravity/default" scripts/dispatch.sh review A7 HEAD~1..HEAD >/dev/null 2>&1)
+  check "git 보호막(grep): (전제) 리뷰 끝남" wait_file "$p/.harness/reviews/A7.md"
+  eq "git 보호막(grep): 4가지 변형 모두 종료 코드 2" "$(head -4 "$TMP/agy-grep.rc" 2>/dev/null | tr '\n' ' ')" "2 2 2 2 "
+  check_not "git 보호막(grep): 명령이 실행되지 않음" bash -c 'ls "$1".pwn* >/dev/null 2>&1' _ "$TMP/agy-grep"
+  has "git 보호막: 정상 git diff 통과" "$(cat "$TMP/agy-grep.rc" 2>/dev/null)" "ok-diff 0"
+  has "git 보호막: 정상 git log 통과" "$(cat "$TMP/agy-grep.rc" 2>/dev/null)" "ok-log 0"
+  lacks "agy: git grep은 허용 목록에 없음" "$(tr '\n' ' ' <"$argv" 2>/dev/null)" 'command(git grep)'
+  # status가 SUCCESS가 아니면 판정 줄이 있어도 결과로 저장하지 않는다
+  (cd "$p" && PATH="$d:$PATH" HK_FAKE_ERR=1 ROLE_REVIEW="antigravity/default" scripts/dispatch.sh review A2 HEAD~1..HEAD >/dev/null 2>&1)
+  for i in $(seq 1 50); do grep -q '실패' "$p/.harness/reviews/.logs/A2.log" 2>/dev/null && break; sleep 0.2; done
+  check_not "agy status ERROR: 결과 파일 없음" test -e "$p/.harness/reviews/A2.md"
+  # 지원 종료한 gemini 슬롯은 안내와 함께 실패한다
+  out=$(cd "$p" && PATH="$d:$PATH" ROLE_REVIEW="gemini/default" scripts/dispatch.sh review A3 HEAD~1..HEAD 2>&1)
+  has "gemini 슬롯: 지원 종료 안내" "$out" "antigravity/<model>"
+  # agy plan 모드가 아니면 막는다(MODE_antigravity로 기본 모드를 강제해도)
+  out=$(cd "$p" && PATH="$d:$PATH" ROLE_REVIEW="antigravity/default" MODE_antigravity=auto scripts/dispatch.sh review A4 HEAD~1..HEAD 2>&1)
+  has "agy: plan 외 모드 차단" "$out" "허용하지 않음 (plan"
+  # REVIEW_USAGE=0: 사용량을 남기지 않는다
+  echo "c" >>"$p/src/a.js"; commit_all "$p" c2
+  (cd "$p" && PATH="$d:$PATH" REVIEW_USAGE=0 ROLE_REVIEW="antigravity/default" scripts/dispatch.sh review A5 HEAD~1..HEAD >/dev/null 2>&1)
+  check "REVIEW_USAGE=0: 리뷰는 그대로" wait_file "$p/.harness/reviews/A5.md"
+  lacks "REVIEW_USAGE=0: 사용량 기록 없음" "$(cat "$p/.harness/metrics/reviewer-usage.jsonl" 2>/dev/null)" '"id":"A5"'
+  unset HK_AGY_ARGV HK_AGY_STDIN
+
+  # paseo: review-status.sh --done이 paseo logs·inspect로 도구·git diff 호출 수를 남긴다(토큰 합계는 비움)
+  mkdir -p "$TMP/fakepaseo"
+  cat >"$TMP/fakepaseo/paseo" <<'EOF'
+#!/usr/bin/env bash
+case $1 in
+  logs) echo '{"agentId":"ag-1","items":[{"type":"user_message","text":"x"},{"type":"tool_call","name":"run_command","detail":{"type":"shell","command":"git diff main..HEAD"}},{"type":"tool_call","name":"read_file","detail":{"type":"read","filePath":"a.js"}},{"type":"assistant_message","text":"y"},{"type":"tool_call","name":"run_command","detail":{"type":"shell","command":"git log -3"}},{"type":"assistant_message","text":"z"}]}' ;;
+  inspect) echo '{"Id":"ag-1","Provider":"antigravity","Status":"idle","LastUsage":{"InputTokens":100,"OutputTokens":10,"CachedTokens":900,"CostUsd":0}}' ;;
+  run) printf '%s\n' "$@" >"$HK_PASEO_ARGV"; echo ag-run-1 ;;
+  *) exit 0 ;;
+esac
+EOF
+  chmod +x "$TMP/fakepaseo/paseo"
+  printf '# 결과\n판정: PASS\n' >"$p/.harness/reviews/P1.md"
+  printf 'P1\t%s\t%s\tag-1\tabc..def\n' "$(date +%s)" "$TMP/none" >>"$p/.harness/reviews/.pending"
+  out=$(cd "$p" && PATH="$TMP/fakepaseo:$PATH" ORCH_BACKEND=paseo scripts/review-status.sh --done P1 2>&1)
+  has "paseo --done: done/으로 이동" "$out" "P1 → done/"
+  u=$(grep '"id":"P1"' "$p/.harness/metrics/reviewer-usage.jsonl" 2>/dev/null)
+  # paseo에서도 agy/<model> 별칭: 모드는 auto, provider는 antigravity로 넘긴다
+  eq "paseo: orch_mode agy → auto" "$(cd "$p" && PATH="$TMP/fakepaseo:$PATH" ORCH_BACKEND=paseo bash -c 'source scripts/lib.sh; source scripts/orch.sh; orch_mode agy')" "auto"
+  (cd "$p" && PATH="$TMP/fakepaseo:$PATH" HK_PASEO_ARGV="$TMP/paseo-argv" ORCH_BACKEND=paseo ROLE_REVIEW="agy/default" scripts/dispatch.sh review P2 HEAD~1..HEAD >/dev/null 2>&1)
+  has "paseo: agy/default → --provider antigravity" "$(tr '\n' ' ' <"$TMP/paseo-argv" 2>/dev/null)" "--provider antigravity "
+  eq "paseo 사용량: 도구 3 · git diff 1 · 응답 2 · 입력 합계 비움" \
+    "$(jq -r '"\(.tool_calls) \(.diff_calls) \(.num_turns) \(.input_total) \(.provider) \(.last_turn_usage.CachedTokens)"' <<<"$u" 2>/dev/null)" "3 1 2 null antigravity 900"
+}
+
 # ── 실행 ───────────────────────────────────────────────────────
-for t in t_meta t_install_empty t_install_stacks t_install_packs t_install_update t_install_hooks t_install_guard t_gates t_orch_cli t_examples t_doctor t_decider_off t_decider_jev t_extract_errors t_loop_guard t_dispatch_inline; do
+for t in t_meta t_install_empty t_install_stacks t_install_packs t_install_update t_install_hooks t_install_guard t_gates t_orch_cli t_examples t_doctor t_decider_off t_decider_jev t_extract_errors t_loop_guard t_dispatch_inline t_review_metrics t_antigravity; do
   [[ -z $FILTER || $t == *"$FILTER"* ]] || continue
   echo; echo "## ${t#t_}"
   $t

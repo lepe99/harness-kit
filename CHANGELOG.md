@@ -3,6 +3,37 @@
 harness-kit의 변경 이력. 최신이 위. 현재 사용법은 [`README.md`](./README.md)에 있다.
 이 파일은 키트 안내문이라 프로젝트에 복사하지 않는다(`install.sh`의 제외 목록).
 
+## v4.2.1 — 2026-11-30 · 리뷰 첨부·리뷰어 사용량 계측 · Gemini CLI → Antigravity(agy)
+v4.2.0에서 올린 첨부 예산(32KB)의 효과를 실제 리뷰로 확인할 수 있게, 리뷰마다 첨부 방식과 리뷰어 사용량을 기록한다.
+deprecated된 Gemini CLI 대신 Antigravity CLI(`agy`)를 지원한다. 상시 로드 문서는 줄었다(111줄 / 10,779바이트).
+
+**추가**
+- `dispatch.sh review`: 첨부 방식(`full`·`selective`·`none`·`noise`)·전체/첨부 파일 수·첨부 바이트·예산·미첨부 수·프롬프트 크기를 `.harness/metrics/dispatch.jsonl`에 남긴다(`DRY_RUN` 제외, jq 불필요).
+- 리뷰어 사용량 `.harness/metrics/reviewer-usage.jsonl`(jq가 있을 때, `REVIEW_USAGE=0`이면 끔): 턴·도구 호출·`git diff` 호출·토큰·비용.
+  - `cli` 어댑터: claude `--output-format stream-json --verbose`, codex `--json`, agy `stream-json`의 이벤트를 실행기(`orch.d/_cli-run.sh`)가 센다.
+  - `input_total` = 리뷰어가 처리한 입력 합계(캐시 포함)로 의미를 맞췄다: claude 입력+캐시 생성+캐시 읽기, codex `input_tokens`(캐시 포함 값), agy 입력+캐시 읽기.
+  - paseo: 어댑터 선택 함수 `orch_usage`를 `review-status.sh --done`이 부른다. `paseo logs --json`으로 도구·`git diff` 호출·응답 수를 남기고, 토큰은 paseo가 마지막 턴 값만 주므로 `last_turn_usage`에 참고용으로 둔다(`input_total`은 비움).
+  - claude·agy 형식은 실제 CLI(claude 2.1.332·agy 1.5.20)로 확인했다. codex 이벤트는 실사용 미검증이라 관대하게 읽고, 최종 메시지 파일이 비면 이벤트의 마지막 `agent_message`를 응답으로 쓴다.
+  - claude는 `result` 이벤트의 응답을 쓰고 `is_error`면 결과로 저장하지 않는다. `result` 이벤트가 없으면 표준 출력을 그대로 응답으로 쓴다. jq가 없으면 claude·codex는 예전처럼 텍스트 모드로 띄운다.
+- `scripts/metrics.sh` 6절: **슬롯(리뷰어)별로 나눠** 첨부 방식별 리뷰 수·첨부 바이트·미첨부 수와 리뷰어 턴·도구·`git diff`·입력 합계·출력 평균, BLOCKER·MAJOR가 나온 리뷰 비율을 보여 준다. 사용량 기록이 없는 슬롯은 따로 적는다. 의사결정 레이어 없이도(`DECIDER_PROVIDER=none`) 나온다.
+- **Antigravity(agy) 리뷰어** `antigravity/<model>`(별칭 `agy/<model>`): `agy --mode plan --sandbox --settings <허용 목록>`(허용 목록은 아래).
+  - 실측: plan 모드는 작업 폴더 쓰기·허용 목록 밖 명령을 비대화형에서 거부했다. 기본 모드는 `touch`·파일 쓰기가 실행되어 쓰지 않는다(plan 외 모드는 어댑터가 막는다).
+  - `-p` 텍스트 모드는 표준 입력을 읽지 않아, 프롬프트는 `--input-format stream-json`으로 `{"event":"user","message":{"role":"user","content":…}}` 한 줄을 표준 입력에 넘긴다(인자에 diff가 보이지 않게). jq 필요.
+  - 교차 검증 벤더는 `antigravity`. agy가 claude·gpt 모델을 띄우면 그 벤더로 본다(`slot_vendor`, `lib.sh`로 옮겨 `doctor.sh`와 공유).
+  - 허용 목록: `git diff/log/show`·`grep`·`ls`·`cat`·`head`·`tail`·`wc`. agy는 비대화형에서 거부를 당하면 빈 응답으로 끝나 리뷰가 실패하므로(실측: 리뷰 템플릿의 `grep -rn`이 거부됨) 읽기 명령을 함께 허용한다. 복합 명령(`&&`·`;`)은 부분마다 검사된다(실측). `rg`(`--pre`)·`find`(`-exec`)·`sed`(`-i`)·`git grep`(`-O`)은 명령을 실행할 수 있어 넣지 않는다.
+
+**보안**
+- **git 보호막**(`orch.d/_cli-run.sh`): 리뷰어에게 허용한 `git diff/log/show`의 `--output=<경로>`로 작업 폴더 밖에도 파일을 쓸 수 있었다(agy `--sandbox`로도 막히지 않음 — 실측). `git grep -O<명령>`·`--open-files-in-pager=<명령>`은 명령을 실행한다(검수에서 발견, 축약 `--op=`·묶음 `-nO…`도 실행됨 — 실측). 실행기가 리뷰어 CLI의 PATH 맨 앞에 이 옵션들을 거부하는 `git` 래퍼를 둔다. 허용 목록은 `git …`으로 시작하는 명령만 통과시키므로 `/usr/bin/git` 직접 호출은 허용 목록에서 막힌다. claude는 CLI가 스스로 `--output`을 거부했고(실측), codex는 OS 읽기 전용 샌드박스를 쓴다.
+
+**변경**
+- Gemini CLI 지원 종료: `gemini/<model>` 슬롯은 `antigravity/<model>`로 바꾸라는 안내와 함께 실패한다. `MAIN_VENDOR="gemini"`는 `antigravity`로 간주한다.
+- `GEMINI.md`를 키트에서 뺐다(agy는 `AGENTS.md`를 자동으로 읽는다 — 실측). 이미 설치된 프로젝트의 `GEMINI.md`는 `--update`가 지우지 않는다.
+- `doctor.sh --cli`: 설치 CLI 점검을 claude·codex·agy로 바꾸고, 벤더(교차 검증)와 실행 명령(`agy`)을 구분해 판정한다. gemini 슬롯이면 예전 `gemini` 바이너리가 남아 있어도 지원 종료를 알리고(보조 슬롯 포함) 바꿀 예시를 보여 준다.
+- `orch.d/paseo.sh`: `agy/<model>` 별칭도 받는다(모드 `auto`, `--provider antigravity`로 넘김).
+
+**키트 저장소**
+- `tests/smoke-kit.sh` `t_review_metrics`(codex `--json`·claude `stream-json` 더미, `is_error`, `DRY_RUN` 미기록, 슬롯별 6절, jq 없는 경로), `t_antigravity`(읽기 전용 플래그·허용 목록·표준 입력 NDJSON·프롬프트 비노출·`status` 오류·gemini 안내·plan 외 모드 차단·`REVIEW_USAGE=0`·벤더 판정·paseo `orch_usage`).
+
 ## v4.2.0 — 2026-11-30 · 0토큰 메인 컨텍스트 보호 · 대형 diff 선별 인라인
 메인 세션이 실패 로그를 통째로 열거나 같은 실패를 반복하는 비용과, 큰 diff에서 리뷰어가 `git diff`를 여러 번 부르는 비용을 줄였다.
 전부 0토큰 규칙이라 `DECIDER_PROVIDER="none"`에서도 동작한다. 상시 로드 문서는 그대로다(111줄 / 10,781바이트).

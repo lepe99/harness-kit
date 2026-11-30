@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 커밋 전 비밀 검사 (벤더 중립: Claude·Codex·Gemini 어떤 메인 모델이든 같은 방어선). 100% 로컬·결정론적.
+# 커밋 전 비밀 검사 (벤더 중립: Claude·Codex·agy 어떤 메인 모델이든 같은 방어선). 100% 로컬·결정론적.
 #   1) 금지 파일명(.env, *.pem, *.key, cookies.txt, .secrets/ …) 스테이징 차단 (.env.example 제외)
 #   2) 키 형태 문자열(SECRET_RE: sk-…, AKIA…, PRIVATE KEY) 차단
 #   3) 시크릿 파일(scripts/lib.sh secret_file)의 실제 값(8자 이상)이 추가된 줄에 있으면 차단 — 키 이름과 파일명만 출력

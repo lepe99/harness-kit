@@ -13,6 +13,8 @@
 #          MODE_<provider>(권한 모드. 기본값은 scripts/orch.d/<ORCH_BACKEND>.sh 의 orch_mode).
 # 의사결정 레이어(DECIDER_PROVIDER != none)가 켜져 있으면 review는 --auto가 아니어도 gate-commit.sh 판단을 기록만 한다(DRY_RUN 제외).
 # .pending: ID<TAB>시작시각<TAB>worktree<TAB>agent ID<TAB>범위 SHA(review만)
+# 계측(v4.2.1): review를 띄우면 첨부 방식(full·selective·none·noise)·첨부 파일 수·바이트·미첨부 수·프롬프트 크기를
+#   .harness/metrics/dispatch.jsonl에 한 줄 남긴다(DRY_RUN 제외, jq 불필요). 리뷰어 사용량(orch.d/_cli-run.sh)과 함께 scripts/metrics.sh 6절이 본다.
 # 오케스트레이터: ORCH_BACKEND(models.env, 기본 cli | paseo) — scripts/orch.sh 참고.
 set -euo pipefail
 shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2+: 치환 값의 & 를 문자 그대로 둔다
@@ -36,12 +38,7 @@ if [[ -f $PENDING ]] && awk -F'\t' -v id="$ID" '$1==id{f=1} END{exit !f}' "$PEND
   [[ ${RETRY:-} == 1 ]] || die "$ID 는 이미 진행 중. 미도착이라 다시 띄우려면 RETRY=1"
 fi
 
-# slot_vendor <슬롯>: claude | codex | gemini | <provider>
-slot_vendor() {
-  local p=${1%%/*} m=${1#*/}
-  case "$p" in claude|anthropic) echo claude; return ;; codex|openai) echo codex; return ;; gemini|google) echo gemini; return ;; esac
-  case "$m" in *claude*) echo claude ;; *gpt*|*codex*) echo codex ;; *gemini*) echo gemini ;; *) echo "$p" ;; esac
-}
+# slot_vendor는 lib.sh에 있다(doctor.sh와 같은 규칙)
 
 # select_inline: 첨부 상한을 넘는 review diff에서 핵심 파일 diff만 골라 DISPATCH_INLINE_BYTES 안에 넣은 문단을 출력한다.
 #   분류(테스트·문서를 PRIV_RE보다 먼저 판정 — TokenServiceTest가 1순위로 끼지 않게):
@@ -114,6 +111,7 @@ select_inline() {
     on' "$d/sel" "$d/diff")
   awk -F'\t' '$1 == "U"' "$d/plan" | LC_ALL=C sort -t "$tab" -k2,2n -k3,3nr -k4,4n >"$d/unlisted"
   k=$(awk 'END { print NR }' "$d/unlisted")
+  [[ -z ${SEL_META:-} ]] || printf '%s %s %s %s\n' "$total" "$m" "$used" "$k" >"$SEL_META"   # 계측용: 전체·첨부 파일 수·바이트·미첨부 수
   list=$(awk -F'\t' -v max="$lmax" '
     NR <= max { if ($5 == "-") printf "- `%s` (바이너리)\n", $7; else printf "- `%s` (+%s / -%s)\n", $7, $5, $6 }
     END { if (NR > max) printf "- … 외 %d개 (위 --stat 참고)\n", NR - max }' "$d/unlisted")
@@ -194,13 +192,22 @@ if [[ $MODE == review ]]; then
   note=""; [[ -z $noise ]] || note=$(printf '\n\n본문에서 뺀 파일(lockfile·minified, 필요하면 직접 본다): %s' "${noise% }")
   body=""
   (( inl <= ${DISPATCH_INLINE_MAX:-300} )) && body=$(git diff "$RANGE" -- . "${DIFF_NOISE[@]}")
-  if [[ -n $body ]] && (( $(printf '%s' "$body" | wc -c) <= ${DISPATCH_INLINE_BYTES:-32768} )); then
+  # 계측: 첨부 방식·전체 파일 수(lockfile·minified 제외)·첨부 파일 수·첨부 바이트·미첨부 수
+  INL_FILES=$(git diff --numstat "$RANGE" -- . "${DIFF_NOISE[@]}" | awk 'END { print NR }'); INL_ATT=0; INL_BYTES=0; INL_UNLISTED=0
+  INL_MODE=none; bbytes=$(printf '%s' "$body" | wc -c | tr -d ' ')
+  if [[ -n $body ]] && (( bbytes <= ${DISPATCH_INLINE_BYTES:-32768} )); then
+    INL_MODE=full; INL_ATT=$INL_FILES; INL_BYTES=$bbytes
     DIFF=$(printf '```\n%s\n```\n\n전체 diff (변경 %s줄, 이미 첨부했으므로 다시 실행하지 않아도 된다):\n```diff\n%s\n```%s' "$stat" "$inl" "$body" "$note")
   elif [[ -z $body && $inl -eq 0 ]]; then
+    INL_MODE=noise
     DIFF=$(printf '```\n%s\n```\n\n변경이 lockfile·minified 파일뿐이라 diff를 첨부하지 않았다.%s' "$stat" "$note")
-  elif sel=$(select_inline) && [[ -n $sel ]]; then
+  elif SEL_META=$(mktemp "${TMPDIR:-/tmp}/dispatch-meta.XXXXXX") && sel=$(SEL_META=$SEL_META select_inline) && [[ -n $sel ]]; then
+    INL_MODE=selective
+    read -r INL_FILES INL_ATT INL_BYTES INL_UNLISTED <"$SEL_META" || true   # select_inline과 같은 기준(--no-renames: 이름 변경 = 삭제+추가)
+    rm -f "$SEL_META"
     DIFF=$(printf '```\n%s\n```\n\n%s%s' "$stat" "$sel" "$note")
   else
+    INL_UNLISTED=$INL_FILES; rm -f "${SEL_META:-}"
     DIFF=$(printf '```\n%s\n```\n\n변경이 커서(%s줄, 첨부 상한 %s줄·%sB) diff를 첨부하지 않았다. `git diff %s -- <파일>`로 파일별로 본다.%s' "$stat" "$inl" "${DISPATCH_INLINE_MAX:-300}" "${DISPATCH_INLINE_BYTES:-32768}" "$RANGE" "$note")
   fi
 else
@@ -251,4 +258,11 @@ AGENT=$(orch_run "$ID $MODE ($PROVIDER_MODEL)" "$PROVIDER_MODEL" "$AGENT_MODE" "
 if [[ -f $PENDING ]]; then awk -F'\t' -v id="$ID" '$1!=id' "$PENDING" >"$PENDING.tmp" && mv "$PENDING.tmp" "$PENDING"; fi
 printf '%s\t%s\t%s\t%s\t%s\n' "$ID" "$(date +%s)" "$WT" "$AGENT" "$RANGE_SHA" >>"$PENDING"
 a_disp=$AGENT; [[ $a_disp == *:* ]] || a_disp=${a_disp:0:7}   # paseo UUID만 줄인다. cli:<ID>:<PID>는 그대로
+# 계측 기록(review만, 실패해도 무시): scripts/metrics.sh 6절이 리뷰어 사용량(reviewer-usage.jsonl)과 ID로 연결한다
+if [[ $MODE == review ]]; then
+  mkdir -p "$HARNESS/metrics" 2>/dev/null && printf '{"kind":"review_dispatch","ts":%s,"id":%s,"range_sha":%s,"slot":%s,"thinking":%s,"inline":"%s","changed_lines":%s,"files":%s,"attached_files":%s,"attached_bytes":%s,"budget":%s,"unlisted_n":%s,"prompt_bytes":%s}\n' \
+    "$(date +%s)" "$(json_str "$ID")" "$(json_str "$RANGE_SHA")" "$(json_str "$PROVIDER_MODEL")" "$(json_str "${THINK:-}")" "$INL_MODE" \
+    "${inl:-0}" "${INL_FILES:-0}" "${INL_ATT:-0}" "${INL_BYTES:-0}" "${DISPATCH_INLINE_BYTES:-32768}" "${INL_UNLISTED:-0}" \
+    "$(printf '%s' "$PROMPT" | wc -c | tr -d ' ')" >>"$HARNESS/metrics/dispatch.jsonl" 2>/dev/null || true
+fi
 echo "$MODE 시작: $ID ($RANGE, $PROVIDER_MODEL, thinking=${THINK:-기본}, agent $a_disp) → .harness/reviews/$ID.md"

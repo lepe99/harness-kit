@@ -1,7 +1,7 @@
-# AGENTS.md — 프로젝트 규칙 (Claude·Codex·Gemini 공용)
+# AGENTS.md — 프로젝트 규칙 (Claude·Codex·agy 공용)
 
 > 중고 거래 플랫폼 모노레포: `backend/`(Spring Boot, Gradle) · `web/`(React, Vite) · `batch/`(Go 정산 배치). 운영 규칙은 `.harness/HARNESS.md`.
-> **AGENTS.md만 자동으로 읽는 도구(Codex 등)로 메인 세션을 돌리면, 작업 전에 `.harness/HARNESS.md`도 읽는다.**
+> **AGENTS.md만 자동으로 읽는 도구(Codex·agy)로 메인 세션을 돌리면, 작업 전에 `.harness/HARNESS.md`도 읽는다.**
 > **150줄 이내**로 유지한다. 스택별 상세 규칙은 각 폴더의 `README.md`에 두고 여기에는 경계만 적는다.
 
 ## 0. 경로
