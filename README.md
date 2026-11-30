@@ -1,23 +1,51 @@
 # harness-kit
 
 > **Claude Code · Codex · Gemini CLI로 실제 프로젝트를 개발할 때 쓰는 경량 운영 하네스**  
-> 버전 **v4.1.1** (2026-11-30) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [MIT](./LICENSE)
+> 버전 **v4.1.1** (2026-11-30) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`examples/`](./examples/) · [MIT](./LICENSE)
 
-별도 서버나 프레임워크 없이, **짧은 규칙 파일(111줄)과 쉘 스크립트**를 프로젝트에 복사해 바로 씁니다.
+별도 서버나 프레임워크 없이, **짧은 규칙 파일(111줄)과 쉘 스크립트**를 프로젝트에 복사해 바로 씁니다.  
+핵심 목표는 세 가지입니다. **토큰은 아끼고, 시크릿은 지키고, 에이전트가 짠 코드의 품질을 기계적으로 끌어올리는 것.**
 
-| AI 코딩에서 자주 생기는 문제 | `harness-kit`의 해결 |
-|---|---|
-| 규칙 문서가 길어져 매 턴 토큰이 폭증 | 상시 로드 규칙을 **111줄**(`AGENTS.md` + `.harness/HARNESS.md`)로 고정 |
-| 테스트·린트를 건너뛰거나 긴 로그로 컨텍스트 오염 | **0토큰 게이트**(`scripts/check.sh`)로 린트·경계·테스트 1줄 요약 강제 |
-| 같은 모델이 자기 코드를 리뷰해 버그 누락 | 커밋 직후 **다른 벤더 CLI가 별도 worktree에서 비동기 리뷰** (메인은 안 기다림) |
-| `.env` 유출 · 같은 실수 반복 | 비밀은 **저장소 밖 파일 하나**(`../.secrets/`), 반복 실수는 **린트 규칙으로 승격** |
+---
+
+## 목차
+
+- [왜 필요한가요?](#왜-필요한가요)
+- [어떤 프로젝트에 쓸 수 있나요?](#어떤-프로젝트에-쓸-수-있나요)
+- [설치](#설치)
+- [어떻게 쓰나요? (처음부터 PR까지)](#어떻게-쓰나요-처음부터-pr까지)
+- [상황별 확장 레시피](#상황별-확장-레시피)
+- [명령어 한눈에 보기](#명령어-한눈에-보기)
+- [참고 가이드](#참고-가이드) · [고급 옵션 (선택)](#고급-옵션-선택)
+
+---
+
+## 왜 필요한가요?
+
+AI 코딩 에이전트로 작은 예제가 아니라 **실제 프로젝트**를 여러 세션에 걸쳐 개발하면, 모델이 좋아져도 비슷한 문제가 반복됩니다.
+
+### 1. 컨텍스트와 토큰이 조용히 새어 나갑니다
+규칙·체크리스트·폴더 구조를 전부 `CLAUDE.md`에 적어 두면 매 턴 수천 토큰이 고정으로 빠지고, 테스트가 한 번 실패할 때마다 수백 줄짜리 스택트레이스가 컨텍스트를 채워 금방 한도에 걸립니다.
+- **해결**: 매 세션 상시 로드되는 규칙을 **111줄**(`AGENTS.md` + `.harness/HARNESS.md`)로 제한하고, 린트·테스트·검증은 **0토큰 쉘 래퍼**(`scripts/check.sh`)가 돌려 **핵심 1~15줄 요약**만 에이전트에게 넘깁니다.
+
+### 2. "말로 한 주의"는 몇 턴 뒤 다시 깨집니다
+`AGENTS.md`에 *"컨트롤러에서 레포지토리를 직접 부르지 마"*라고 적어 둬도, 대화가 길어지면 에이전트는 똑같은 실수를 반복합니다.
+- **해결**: 반복되는 실수는 문서 문장을 늘리는 대신 **린트·아키텍처 규칙(`LINT_CMD`·`ARCH_CHECK_CMD`)이나 타입·구조로 승격**해 커밋 전에 기계적으로 막습니다([교정 승격 루프](#교정-승격-루프)).
+
+### 3. 같은 모델의 자기 리뷰는 맹점이 있고, 기다리면 흐름이 끊깁니다
+코드를 짠 세션에 그대로 리뷰를 맡기면 방금 세운 잘못된 가정을 그대로 통과시키기 쉽습니다. 그렇다고 리뷰가 끝날 때까지 기다리면 작업이 멈춥니다.
+- **해결**: 커밋 직후 **다른 벤더의 CLI**(예: 메인 `claude` ↔ 리뷰 `codex`)가 **격리된 읽기 전용 worktree에서 비동기로 교차 리뷰**합니다. 메인 세션은 기다리지 않고 바로 다음 태스크를 진행합니다.
+
+### 4. `.env`와 비밀 값이 실수로 노출될 수 있습니다
+프로젝트 폴더 안에 `.env`가 있으면 에이전트가 파일을 읽거나, 로그·문서·커밋에 비밀 값이 섞일 위험이 항상 남습니다.
+- **해결**: 비밀 값은 **저장소 밖 파일 하나**(`../.secrets/<repo>.env`)에만 두고, 도구 차단(`.claude/settings.json`) · 프로세스 주입(`run-local.sh`) · 커밋 훅(`.githooks/pre-commit`) · 점검(`env-check.sh`)으로 5중 격리합니다.
 
 ---
 
 ## 어떤 프로젝트에 쓸 수 있나요?
 
 **Git을 쓰는 모든 개발 프로젝트(언어·프레임워크 무관)에서 쓸 수 있습니다.**  
-핵심 동작은 `harness.conf`에 적힌 내 프로젝트의 린트·테스트·실행 명령을 대신 돌려 주는 것이라 언어 제한이 없습니다.
+하네스의 핵심은 `harness.conf`에 적힌 내 프로젝트의 린트·테스트·검증 명령을 대신 실행해 주는 것이라 언어 제약이 없습니다.
 
 `install.sh`는 편의를 위해 아래 **7개 스택을 자동 감지**해 `harness.conf`를 채워 줍니다.
 
@@ -30,16 +58,16 @@
 | **Go** | `go.mod` | `go test ./...` · `golangci-lint`(설정 파일 있을 때) |
 | **Rust** | `Cargo.toml` | `cargo test` · `cargo clippy`(설치돼 있을 때) |
 | **Terraform** | `*.tf` | `terraform validate` · `tflint` |
-| **모노레포 (스택 2곳 이상)** | 하위 폴더 2곳 이상에서 위 스택 감지 | `.harness/stacks.conf` 내용을 보여 주고, 확인하면(또는 `--write-stacks`) 파일 생성 + `harness.conf` 연결 |
+| **모노레포 (스택 2곳 이상)** | 하위 폴더 2곳 이상에서 위 스택 감지 | `.harness/stacks.conf` 제안 → 확인 시(또는 `--write-stacks`) 생성 + `harness.conf` 연결 |
 | **그 외 언어 (C++ · Ruby 등) / 빈 폴더** | 미감지 | 빈 `harness.conf`로 설치 → 명령만 직접 적으면 동일하게 동작 |
 
-> 굳이 안 써도 되는 경우: 테스트·PR 없이 한두 번 질문하고 끝나는 1회성 스크립트.
+> **굳이 안 써도 되는 경우**: 테스트·PR 없이 한두 번 질문하고 끝나는 1회성 스크립트.
 
 ---
 
 ## 설치
 
-**필요 환경**: macOS(기본 Bash 3.2) · Linux · Windows(WSL) / `git`, `bash`, `curl`, `rsync`
+**필요 환경**: macOS(기본 Bash 3.2) · Linux · Windows(WSL) / `git`, `bash`, `curl`, `rsync`  
 *(외부 오케스트레이터 · API 키 · `jq` 없이 코어 전체가 바로 동작합니다.)*
 
 ```bash
@@ -49,19 +77,20 @@ git clone --depth 1 https://github.com/lepe99/harness-kit.git ~/.cache/harness-k
 cd <내_프로젝트> && ~/.cache/harness-kit/install.sh .
 ```
 
-- **프로젝트 안에는 키트 폴더가 남지 않습니다.** 키트를 한 곳에 두는 이유는 두 가지입니다.
-  - 기존 파일과 합칠 때 키트 양식(`~/.cache/harness-kit/AGENTS.md` 등)을 볼 수 있습니다.
-  - 업데이트·팩 추가를 같은 명령으로 할 수 있습니다.
-- **기존 파일을 덮어쓰지 않습니다**: 이미 있는 `AGENTS.md`·`harness.conf`·`.env.example`·`.claude/settings.json`·기존 Git 훅(`.husky`·`.git/hooks/`)은 그대로 두고 합칠 방법만 안내합니다.
-- **미리 보기 / 도메인 팩 / 업데이트** (업데이트도 위 `git clone … || git pull` 줄을 먼저 실행해 키트를 최신으로 만든 뒤):
+- **프로젝트 안에 키트 폴더가 남지 않습니다.** 한 곳에 두면 기존 파일과 합칠 때 키트 양식(`~/.cache/harness-kit/AGENTS.md`)을 참고하거나, 나중에 `--update` · `--pack`을 같은 명령으로 쓰기 편합니다.
+- **기존 파일과 Git 훅을 덮어쓰지 않습니다**: 이미 있는 `AGENTS.md`·`harness.conf`·`.env.example`·`.claude/settings.json`·기존 훅(`.husky`·`.git/hooks/`)은 보존하고 합칠 방법만 안내합니다.
+- **자주 쓰는 설치 옵션**:
   ```bash
-  ~/.cache/harness-kit/install.sh . --dry-run                 # 파일 변경 없이 예정 작업만 확인
+  ~/.cache/harness-kit/install.sh . --dry-run                 # 바꾸지 않고 예정 작업만 미리 보기
   ~/.cache/harness-kit/install.sh . --pack ui --pack cli      # 도메인 팩 추가 (ui | infra | cli)
+  ~/.cache/harness-kit/install.sh . --write-stacks            # 모노레포 .harness/stacks.conf 자동 생성
   ~/.cache/harness-kit/install.sh . --update                  # 키트 스크립트·템플릿만 안전 갱신
   ```
-- 다른 위치에 클론해도 됩니다(`<클론 경로>/install.sh <프로젝트>`). 프로젝트 안에 클론했다면 설치 후 그 폴더를 지우거나 `.gitignore`에 넣으세요.
+- 다른 경로에 클론해도 됩니다(`<클론 경로>/install.sh <프로젝트>`). 프로젝트 안에 클론했다면 설치 후 지우거나 `.gitignore`에 넣으세요.
 
 ### 설치 후 초기 세팅 — AI에게 맡기기
+
+#### 기존 프로젝트에 붙일 때
 설치한 프로젝트에서 평소 쓰는 에이전트(Claude Code · Codex · Gemini CLI)를 열고 아래를 그대로 붙여 넣습니다.
 
 ```text
@@ -73,24 +102,52 @@ harness-kit 초기 세팅을 해 줘.
 5) 끝나면 scripts/doctor.sh 결과를 요약해 줘.
 ```
 
-- 직접 채워도 됩니다. 손댈 파일은 두 개입니다.
-  1. **`AGENTS.md`**: `<...>` 자리(프로젝트 경로·구조 규칙·보안 규칙)를 채웁니다. 어느 정도 밀도로 쓰는지는 [`examples/`](./examples/)의 완성 예시를 봅니다.
-  2. **`harness.conf`**: 자동 감지된 테스트·린트 명령이 맞는지 확인합니다(비워 둬도 `scripts/check.sh`는 `미설정` 표시와 함께 통과).
-- 세팅 상태는 `scripts/doctor.sh`로 한 번에 확인합니다(읽기 전용, 값 출력 없음).
+#### 새 빈 프로젝트에서 시작할 때
+코드가 아직 없는 빈 폴더에도 먼저 설치하고 시작할 수 있습니다. `harness.conf`가 비어 있어도 `scripts/check.sh`는 `PASS / 미설정`으로 정상 통과합니다.
 
-그다음 첫 커밋을 하고 평소 쓰는 AI 에이전트를 열면 끝입니다.
 ```bash
-scripts/doctor.sh
-scripts/check.sh
+mkdir <새_프로젝트> && cd <새_프로젝트>
+git init
+~/.cache/harness-kit/install.sh .
 git add -A && git commit -m "chore: harness-kit 설치"
 ```
-- **Claude Code**는 `CLAUDE.md`, **Gemini CLI**는 `GEMINI.md`, **Codex**는 `AGENTS.md`를 통해 하네스 규칙을 자동으로 읽습니다.
+
+그다음 에이전트를 열고 아래 프롬프트로 **설계 → 스캐폴딩 → 게이트 연결** 순서대로 시작합니다.
+
+```text
+새 프로젝트를 시작할 거야. 만들고 싶은 것과 스택은 다음과 같아: <프로젝트 설명 · 언어/프레임워크>
+1) 먼저 docs/design.md에 핵심 설계를 정리하고, AGENTS.md의 <...>(경로·명세 요약·구조·보안 규칙, 150줄 이내)와 .harness/NEXT.md(태스크 순서)를 채워 줘.
+2) 프로젝트 초기 스캐폴딩과 최소 테스트 1개를 만든 뒤, harness.conf(모노레포면 .harness/stacks.conf)에 LINT_CMD·TEST_CMD·START_CMD를 연결해 줘.
+3) scripts/doctor.sh와 scripts/check.sh가 모두 통과하는지 확인하고 결과를 요약해 줘.
+```
+
+직접 채워도 됩니다. 손댈 파일은 딱 두 개입니다.
+1. **`AGENTS.md`**: `<...>` 자리(프로젝트 경로 · 구조 규칙 · 보안 규칙)를 채웁니다. 실제 완성 예시는 [`examples/`](./examples/)를 참고하세요.
+2. **`harness.conf`**: 테스트·린트 명령이 맞는지 확인합니다(비워 둬도 `scripts/check.sh`는 `미설정` 표시와 함께 통과).
+
+세팅이 끝나면 상태를 확인하고 커밋합니다.
+```bash
+scripts/doctor.sh      # 설치·빈칸·훅·시크릿·교차 리뷰 CLI 상태를 한 화면에 진단
+scripts/check.sh       # 린트 → 경계 → 테스트 요약 실행
+git add -A && git commit -m "chore: harness-kit 초기 세팅"
+```
 
 ---
 
-## 어떻게 쓰나요?
+## 어떻게 쓰나요? (처음부터 PR까지)
 
-### 매일 반복하는 작업 흐름
+### 먼저 알면 편한 것: 누가 무엇을 하나요?
+
+스크립트가 많아 보이지만 **사람이 커밋마다 명령을 다 칠 필요는 없습니다.**  
+설치가 끝나면 각 AI CLI가 하네스 규칙(`AGENTS.md` + `.harness/HARNESS.md`)을 자동으로 읽고, **에이전트가 스스로 스크립트를 실행하며 일합니다.**
+
+- **Claude Code** → `CLAUDE.md` 자동 로드 / **Gemini CLI** → `GEMINI.md` 자동 로드 / **Codex** → `AGENTS.md` 자동 로드
+
+| 역할 | 하는 일 |
+|---|---|
+| **사람 (사용자)** | `.harness/NEXT.md`에 브랜치·할 일 적기 → 에이전트에게 태스크 지시 → 막힌 의사결정·보안 설정·PR 승인 |
+| **메인 에이전트 1개** | `NEXT.md` 순서대로 구현 → 커밋 전 `scripts/check.sh` 통과 → 커밋 → `scripts/dispatch.sh review` 백그라운드 실행 → 다음 태스크 진행 → 태스크 사이 `scripts/review-status.sh` 확인·수정 |
+| **다른 벤더 리뷰어 (비동기)** | 커밋 시점의 읽기 전용 worktree에서 diff 교차 리뷰 → `.harness/reviews/<ID>.md`에 판정과 `[PROMOTE-TO-LINT]` 기록 |
 
 ```mermaid
 flowchart LR
@@ -100,30 +157,101 @@ flowchart LR
   K -->|"선택: dispatch.sh review"| R["다른 벤더 CLI<br/>비동기 · 읽기 전용 리뷰"]
   K -.->|"기다리지 않고 다음 태스크"| M
   R --> S["scripts/review-status.sh<br/>BLOCKER·MAJOR 요약"]
-  S -->|"반복 실수"| L["린트·경계 규칙 승격"]
+  S -->|"반복 실수 → LESSON"| L["린트·경계 규칙 승격"]
   L --> C
 ```
 
-1. **할 일 적기**: `.harness/NEXT.md`에 브랜치와 태스크 목록을 적습니다.
-2. **구현 → 검사 → 커밋**: 메인 세션 하나가 태스크를 구현하고, 커밋 전마다 `scripts/check.sh`를 통과시킨 뒤 커밋합니다(`.githooks/pre-commit`이 시크릿 유출을 자동 차단).
-3. **(선택) 비동기 교차 리뷰**: 커밋 직후 `scripts/dispatch.sh review T01 HEAD~1..HEAD`를 띄우고 **기다리지 않고 바로 다음 태스크로 넘어갑니다.** 태스크 사이에만 `scripts/review-status.sh`로 `BLOCKER`·`MAJOR`만 확인하고, 끝나면 `--done T01`로 정리합니다.
-4. **PR 마무리**: `scripts/check.sh` → `scripts/verify.sh`(런타임 증거) → `scripts/env-check.sh`(보안 점검) 통과 후 `.harness/templates/pr.md` 순서대로 PR을 씁니다.
+---
 
-### 필요한 기능만 골라 켜기
+### 실제 4단계 개발 루프
 
-처음부터 다 설정할 필요 없습니다. 아래 3가지는 프로젝트에 필요할 때만 켜세요.
+#### 1단계: 태스크 준비 (기능 시작 시 1회)
+- `.harness/NEXT.md` 맨 위에 작업 브랜치와 구현할 태스크 목록을 적습니다.
+- 설계·계약이 복잡한 기능이면 설계 티어 모델(예: Opus)로 `AGENTS.md`·설계 문서를 정리하고, 구현에 들어가면 구현 티어(예: Sonnet)로 전환합니다.
 
-| 필요할 때 | 하는 일 |
-|---|---|
-| **API 키 · DB 비번을 쓸 때** (시크릿 격리) | `.env.example`에 `API_KEY=`(빈 값) 추가 → `scripts/init-secrets.sh`로 저장소 밖 `../.secrets/<repo>.env` 생성 → 값 직접 입력 → `scripts/env-check.sh` 확인. 실행은 `scripts/run-local.sh <명령>` |
-| **다른 AI로 교차 리뷰할 때** (`codex`·`claude`·`gemini` 중 2개 이상 보유) | 기본은 메인 `claude` + 리뷰 `codex/default`. 다른 조합이면 `.harness/models.local.env`에 슬롯 지정([모델 슬롯](#모델-슬롯)) → 커밋 후 `scripts/dispatch.sh review` + `scripts/review-status.sh` |
-| **웹 스모크 · CLI 검증 · 모노레포일 때** | `harness.conf`에 `VERIFY_CMD` 또는 `START_CMD` 설정 후 `scripts/verify.sh`. 모노레포는 `.harness/stacks.conf`([멀티 스택](#멀티-스택)), 도메인별 템플릿은 `--pack ui\|infra\|cli`([도메인 팩](#도메인-팩)) |
+#### 2단계: 구현 → 0토큰 게이트 → 커밋 (태스크마다 반복)
+에이전트에게 평소처럼 *"NEXT.md 1번 태스크 구현해 줘"*라고 지시하면 아래 순서로 진행됩니다.
+
+```bash
+# 커밋 전: 린트 → 아키텍처 경계 → 테스트 (통과 시 3줄, 실패 시 핵심 오류 최대 15줄만 출력)
+scripts/check.sh
+```
+```text
+[LINT] PASS (2초)
+[ARCH] PASS (3초)
+[TEST] PASS (6초) 테스트 42 / 실패 0 / 오류 0 / 건너뜀 0
+결과: PASS (11초)
+```
+
+통과하면 커밋합니다(`.githooks/pre-commit`이 `.env` · 키 패턴 · 실제 시크릿 값 유출을 자동 차단).
+
+#### 3단계: 비동기 교차 리뷰 & 실수 승격 (기다리지 않음)
+다른 벤더 CLI가 설치돼 있다면 커밋 직후 백그라운드로 리뷰를 띄우고 **바로 다음 태스크를 시작**합니다.
+
+```bash
+# 커밋 직후 — 띄우고 기다리지 않는다
+scripts/dispatch.sh review T01 HEAD~1..HEAD "AGENTS.md 4절"
+
+# 다음 태스크가 끝난 뒤에만 요약 확인 (리뷰 원문 전체를 열지 않아 토큰 절약)
+scripts/review-status.sh
+```
+```text
+== T01 — 판정: FIX_REQUIRED (승격 후보 1)
+   - [BLOCKER] src/order/OrderController.java:18 — controller에서 repository 직접 호출 — ... [PROMOTE-TO-LINT] ...
+.. T02: 진행 중 (1분)
+```
+
+- **`..` 진행 중**: 기다리지 않고 다음 태스크를 계속합니다.
+- **`BLOCKER`**: 확인 즉시 수정 커밋(`T01fix`) → 재리뷰 → 처리 끝나면 `scripts/review-status.sh --done T01`.
+- **`MAJOR`**: 다음 확인 전까지 수정하거나 `NEXT.md` 보류에 이유를 적습니다. **`MINOR`**는 최종 감사까지 미룹니다.
+- **`(승격 후보 N)` 누적 시**: 태스크 5개마다 `NEXT.md`의 `LESSON` 작업으로 모아 `LINT_CMD`·`ARCH_CHECK_CMD` 규칙으로 승격합니다.
+- **컨텍스트 관리**: 태스크 3~4개마다(또는 150k 토큰 초과 시) `NEXT.md` "현재 상태"를 갱신하고 `/compact` 또는 새 세션을 엽니다.
+
+#### 4단계: PR 마무리
+```bash
+scripts/check.sh                                    # 클린 상태 전체 검사
+scripts/verify.sh                                   # 런타임 검증 증거 (.harness/verify/latest/summary.md)
+scripts/env-check.sh                                # 시크릿 권한·유출 최종 점검
+scripts/dispatch.sh review PR-order main..HEAD      # 브랜치 전체 교차 리뷰 (+ 필요 시 audit FINAL)
+```
+리뷰의 `BLOCKER`·`MAJOR`를 처리한 뒤, `.harness/templates/pr.md` 순서(변경 요약 → `check.sh` 결과 → 검증 `summary.md` → 리뷰 판정)대로 PR 본문을 작성합니다.
 
 ---
 
-## 핵심 명령어
+## 상황별 확장 레시피
 
-### 매일 쓰는 4개
+처음부터 다 켤 필요는 없습니다. 내 프로젝트에 해당하는 항목만 골라 적용하세요.
+
+### A. API 키 · DB 비밀번호를 쓰는 프로젝트 (시크릿 격리)
+```bash
+echo 'API_KEY=' >> .env.example          # 1) 이름만 등록(값 비움) — .env.example만 커밋
+scripts/init-secrets.sh                  # 2) 저장소 밖 ../.secrets/<repo>.env 생성(700/600)
+# → 편집기로 실제 값을 직접 입력 (에이전트에게 보여 주지 않음)
+scripts/env-check.sh                     # 3) 권한·유출·양식 점검 (FAIL 0건 확인)
+scripts/run-local.sh ./gradlew bootRun   # 4) 로컬 실행 시 그 프로세스에만 시크릿 주입
+```
+
+### B. 메인 모델이 Codex/Gemini이거나 설치된 CLI가 다른 경우
+기본값은 메인 `claude` + 리뷰 `codex/default`입니다. `scripts/doctor.sh --cli`를 실행하면 현재 환경에 맞는 `.harness/models.local.env` 예시를 바로 알려 줍니다.
+```bash
+# .harness/models.local.env (gitignore — 개인 환경에 맞게 덮어쓰기)
+MAIN_VENDOR="codex"                  # claude | codex | gemini
+ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 검증
+```
+
+### C. 프로젝트 성격별 추가 설정
+| 프로젝트 성격 | 추가할 것 |
+|---|---|
+| **웹 서버 · API** | `harness.conf`에 `START_CMD` 설정 + `scripts/smoke.d/` 시나리오 추가 → `scripts/verify.sh`로 기동·API 검증 |
+| **프론트엔드 · 풀스택 UI** | `install.sh . --pack ui` → Playwright 데스크톱·모바일 스크린샷 + 콘솔 오류·5xx 0건 자동 단언 |
+| **모노레포 (스택 2개+)** | `install.sh . --write-stacks` → `.harness/stacks.conf` 생성, 바뀐 스택만 자동 검사([멀티 스택](#멀티-스택)) |
+| **CLI · SDK · 인프라** | `install.sh . --pack cli` 또는 `--pack infra` → `VERIFY_CMD` 연결([도메인 팩](#도메인-팩)) |
+
+---
+
+## 명령어 한눈에 보기
+
+### 매일 쓰는 핵심 4개
 | 명령 | 언제 | 하는 일 |
 |---|---|---|
 | **`scripts/check.sh`** | 커밋 전 | 린트 → 경계 → 테스트, 단계별 1줄 요약 (`--lint`, `--all`) |
@@ -208,7 +336,7 @@ TEST_CMD="scripts/stack-run.sh test"; TEST_REPORTS="reports/junit-*.xml"
 </details>
 
 ## 교정 승격 루프
-반복되는 에이전트 실수는 문서 문장 대신 **구조(API·타입) → 린트·경계 검사 → 테스트 → 문서** 순으로 막습니다.
+Lauren Tan의 Poteto Pyramid를 참고해, 반복되는 에이전트 실수는 문서 문장 대신 **구조(API·타입) → 정적 분석(린트·경계 검사·테스트) → 런타임 검증 → 문서 → 사람 리뷰** 순으로 막습니다.
 1. 리뷰어가 기계화 가능한 위반에 `[PROMOTE-TO-LINT]` 태그를 붙이고, `review-status.sh`가 `(승격 후보 N)`을 표시합니다.
 2. 태스크 5개마다 `NEXT.md`의 `LESSON` 보조 작업으로 모아 `LINT_CMD`·`ARCH_CHECK_CMD` 규칙이나 코드 구조로 승격하고, 기존 우회 코드도 함께 청소합니다.
 
@@ -242,10 +370,10 @@ ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 리뷰
 | 4. 점검 | `scripts/env-check.sh` | 권한 위반, 과거 커밋 유출, 양식 불일치 |
 
 <details>
-<summary>보안 경계 한계 및 업데이트 · 파일 구성 상세</summary>
+<summary>보안 경계 한계 · 업데이트 · 프로젝트에 복사되는 파일 상세</summary>
 
 - **보안 한계**: 1층은 실수 방지용(간접 읽기 미차단)이므로 0층 격리가 기본입니다. 기존 `.claude/settings.json`이 있으면 `deny` 항목을 직접 합치세요. `smoke.d/`와 `harness.conf` 변경은 `gate-commit.sh`가 `high`로 분류합니다.
-- **업데이트 (`install.sh <프로젝트> --update`)**: 키트 소유 파일(`scripts/` 중 `smoke.d/` 제외, `.githooks/`, `.harness/HARNESS.md`, 기본 템플릿 4개)만 `.bak` 백업 후 갱신하고, 사용자 파일(`AGENTS.md`·`harness.conf`·`NEXT.md`·`models.env`·`.claude/settings.json`·`.env.example`·`smoke.d/`)은 건드리지 않습니다.
+- **업데이트 (`install.sh . --update`)**: 키트 소유 파일(`scripts/` 중 `smoke.d/` 제외, `.githooks/`, `.harness/HARNESS.md`, 기본 템플릿 4개)만 `.bak` 백업 후 갱신하고, 사용자 파일(`AGENTS.md`·`harness.conf`·`NEXT.md`·`models.env`·`.claude/settings.json`·`.env.example`·`smoke.d/`)은 건드리지 않습니다.
 - **커밋할 파일**: `AGENTS.md`·`CLAUDE.md`·`GEMINI.md`·`harness.conf`·`.harness/models.env`·`.harness/templates/`·`.env.example`·`.githooks/` (리뷰어가 worktree에서 읽음). 상시 로드 문서(`AGENTS.md` + `HARNESS.md`)는 111줄 / 10,785B 이하 유지.
 
 </details>
@@ -290,3 +418,11 @@ ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 리뷰
 - **`TokenEconomizer`**: 같은 저장소에서 5세션 이상 반복하는 장기 프로젝트에서만 `Tool pruning`·`Failure-loop guard` 위주로 사용하세요.
 
 </details>
+
+---
+
+## 참고 자료
+
+- Lauren Tan (`@poteto`), [All Code Is Slop (Except Mine)](https://www.youtube.com/watch?v=O_zcc6Xl12g) ([AI Engineer Talk Page](https://ai.engineer/talks/O_zcc6Xl12g-all-code-is-slop-except-mine)) — Poteto Pyramid, 교정 승격 루프, 주석 정리
+- [`cursor/plugins` `pstack`](https://github.com/cursor/plugins/tree/main/pstack) — 선택 외부 스킬 참고
+- [TypeSafe AI (System One / Jev)](https://docs.typesafe.ai/) — 선택 의사결정 레이어 API 규격
