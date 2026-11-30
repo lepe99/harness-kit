@@ -6,7 +6,8 @@ source "$(dirname "$0")/lib.sh"
 fail=0
 bad()  { echo "FAIL $*"; fail=1; }
 warn() { echo "WARN $*"; }
-perm_of() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+# GNU(stat -c)를 먼저 쓴다. GNU에서 stat -f는 "파일시스템 정보" 옵션이라 실패하면서도 정보를 stdout에 찍어 값이 깨진다
+perm_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 SF=$(secret_file)
 
 # 1) git 보호
