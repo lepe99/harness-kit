@@ -6,6 +6,8 @@
 #       .harness/smoke/latest 는 직전 실행 폴더를 가리킨다. 빌드·기동 실패로 끝나도 summary.md와 latest는 갱신된다.
 #       쿠키(cookies.txt)가 있으므로 폴더째 커밋 문서(docs/ 등)·PR에 옮기지 않는다. summary.md와 필요한 필드 발췌만 쓴다.
 #       시나리오·외부 검증 CLI(verify-<app> 등)는 증거를 $SMOKE_OUT(= 이 폴더)에 쓴다.
+# 실패: 빌드·기동 실패면 build.log·app.log의 오류 핵심 최대 15줄(lib.sh extract_errors, 시크릿 값은 가림)을 함께 출력한다.
+#       같은 원인의 실패가 3회 연속이면 [loop-guard] 한 줄이 붙는다(SMOKE 단계, 중단(INTERRUPTED)은 세지 않음).
 set -uo pipefail
 unset START_CMD BUILD_CMD   # 환경변수 덮어쓰기 차단: 샌드박스 밖에서 시크릿과 함께 도는 명령이라 harness.conf 값만 쓴다 (lib.sh도 같은 일을 한다)
 source "$(dirname "$0")/lib.sh"
@@ -38,7 +40,7 @@ mkdir -p "$OUT"
 export SMOKE_OUT="$OUT"
 JAR_COOKIES="$OUT/cookies.txt"
 STARTED_AT=$(date '+%Y-%m-%d %H:%M:%S'); T_START=$(date +%s)
-STAGE=BUILD; RESULT=""; BUILD_SEC=""; BOOT_SEC=""; SCEN_ROWS=""; APP_PID=""
+STAGE=BUILD; RESULT=""; BUILD_SEC=""; BOOT_SEC=""; SCEN_ROWS=""; APP_PID=""; FAILED_SCEN=""
 
 # 종료: 프로세스 그룹에 SIGTERM → 최대 STOP_GRACE초(기본 3) 대기 → SIGKILL. 그래도 포트를 쥔 프로세스가 있으면 정리한다
 #   (기동 전에 포트가 비어 있음을 확인했으므로 지금 그 포트에서 LISTEN 중인 것은 이 스모크가 띄운 것이다)
@@ -92,7 +94,29 @@ on_exit() {
   fi
   write_summary || echo "summary.md 작성 실패: $OUT" >&2
   ln -sfn "$(basename "$OUT")" "$HARNESS/smoke/latest" 2>/dev/null || true   # 상대 경로 링크(저장소를 옮겨도 유지)
+  report_failure
   exit $rc
+}
+# report_failure: 빌드·기동 실패면 로그의 오류 핵심을 보여 주고, 실패 서명을 loop-guard에 넘긴다(통과면 기록을 지운다)
+report_failure() {
+  local src="" lines="" lg n
+  case $RESULT in
+    PASS) "$ROOT/scripts/loop-guard.sh" reset SMOKE 2>/dev/null || true; return 0 ;;
+    INTERRUPTED) return 0 ;;
+    "BUILD FAIL") src="$OUT/build.log" ;;
+    "BOOT FAIL") src="$OUT/app.log" ;;
+  esac
+  if [[ -n $src ]]; then
+    lines=$(extract_errors "$src" 15 | mask_secrets)   # 앱은 시크릿이 주입된 채로 돈다
+    [[ -z $lines ]] || printf '%s\n' "$lines" | sed 's/^/  /' >&2
+  else
+    for n in $FAILED_SCEN; do
+      lines="${lines}SCENARIO $n"$'\n'"$(extract_errors "$OUT/$n.log" 15)"$'\n'
+    done
+  fi
+  lg=$(printf '%s\n' "$lines" | "$ROOT/scripts/loop-guard.sh" fail SMOKE 2>/dev/null) || true
+  [[ -z $lg ]] || echo "$lg"
+  return 0
 }
 trap on_exit EXIT
 trap 'exit 130' INT TERM
@@ -168,7 +192,7 @@ FAIL=0
 for s in "${SCEN[@]}"; do
   name=$(basename "$s" .sh); t0=$(date +%s)
   if ( source "$s"; exit $(( FAILS > 0 )) ) >"$OUT/$name.log" 2>&1; then echo "PASS $name"; r=PASS
-  else echo "FAIL $name ($OUT/$name.log)"; FAIL=1; r=FAIL; fi
+  else echo "FAIL $name ($OUT/$name.log)"; FAIL=1; r=FAIL; FAILED_SCEN="$FAILED_SCEN $name"; fi
   SCEN_ROWS="${SCEN_ROWS}| $name | $r | $(( $(date +%s) - t0 ))초 |"$'\n'
 done
 if (( FAIL )); then RESULT=FAIL; else RESULT=PASS; fi

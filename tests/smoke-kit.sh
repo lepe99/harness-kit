@@ -721,8 +721,184 @@ EOF
   { kill "$MOCK_PID" && wait "$MOCK_PID"; } 2>/dev/null; MOCK_PID=""
 }
 
+# ── 실패 로그 추출 · 반복 실패 루프 브레이커 · 대형 diff 선별 인라인 (v4.2) ──
+# nlines <문자열>: 줄 수
+nlines() { if [[ -z $1 ]]; then echo 0; else printf '%s\n' "$1" | awk 'END { print NR }'; fi; }
+# line_of <문자열> <고정 문자열>: 처음 나오는 줄 번호(없으면 0)
+line_of() { printf '%s\n' "$1" | awk -v s="$2" 'index($0, s) { print NR; f = 1; exit } END { if (!f) print 0 }'; }
+
+t_extract_errors() {
+  local p out L="$KIT/tests/fixtures/logs" a b
+  p=$(new_proj extract); install_kit "$p" >/dev/null 2>&1; commit_all "$p"
+  ee() { (cd "$p" && bash -c 'source scripts/lib.sh; extract_errors "$1" 15 "${2:-}"' _ "$1" "${2:-}"); }
+
+  out=$(ee "$L/eslint-stylish.log")
+  has "ESLint: error 줄 (12:5)" "$out" "12:5   error  'total' is assigned"
+  has "ESLint: error 줄 (41:3)" "$out" "41:3   error  Unreachable code"
+  has "ESLint: 위반 파일 경로(헤더 줄) 포함" "$out" "/home/user/app/src/order.js"
+  lacks "ESLint: 위치 있는 경고가 오류보다 먼저 뽑히지 않음(20번째 경고 미포함)" "$out" "20:1  warning"
+  check "ESLint: 15줄 이하 ($(nlines "$out"))" test "$(nlines "$out")" -le 15
+  a=$(line_of "$out" "/home/user/app/src/order.js"); b=$(line_of "$out" "12:5   error")
+  check "ESLint: 원문 줄 순서 유지(헤더 → 오류)" test "$a" -gt 0 -a "$a" -lt "$b"
+
+  out=$(ee "$L/gradle-javac.log")
+  has "Gradle: javac 오류 줄 (:42)" "$out" "OrderService.java:42: error: cannot find symbol"
+  has "Gradle: javac 오류 줄 (:57)" "$out" "OrderService.java:57: error: incompatible types"
+  a=$(line_of "$out" "OrderService.java:42"); b=$(line_of "$out" "FAILURE: Build failed")
+  check "Gradle: 원문 줄 순서 유지(:42 → FAILURE)" test "$a" -gt 0 -a "$a" -lt "$b"
+  check "Gradle: 15줄 이하 ($(nlines "$out"))" test "$(nlines "$out")" -le 15
+
+  out=$(ee "$L/tsc.log")
+  has "tsc: TS2322" "$out" "error TS2322"; has "tsc: TS7006" "$out" "error TS7006"
+  out=$(ee "$L/pytest.log")
+  has "pytest: AssertionError 줄(E 접두사)" "$out" "E       AssertionError: assert 100 == 90"
+  has "pytest: FAILED 요약 줄" "$out" "FAILED tests/test_orders.py::test_total_with_discount"
+  out=$(ee "$L/vitest.log")
+  has "vitest: FAIL 줄" "$out" "FAIL  src/cart.test.ts > Cart > applies coupon"
+  has "vitest: AssertionError 줄" "$out" "AssertionError: expected 90 to be 100"
+  lacks "vitest: 구분선을 경로 헤더로 오인하지 않음" "$out" "[1/1]"
+  out=$(ee "$L/ruff.log")
+  has "ruff: F401" "$out" "models.py:3:8: F401"; has "ruff: E501" "$out" "views.py:42:89: E501"
+
+  # 런타임 오류(이름 끝 Error) · 단독 expected 잡음
+  { for i in $(seq 1 20); do echo "note: expected behaviour $i"; done; echo "TypeError: cart.total is not a function"; } >"$TMP/rt.log"
+  out=$(ee "$TMP/rt.log"); has "TypeError 줄 포착(단독 expected 20줄에 밀리지 않음)" "$out" "TypeError: cart.total is not a function"
+  # 커스텀 정규식은 grep -E 그대로 (백슬래시 해석이 바뀌지 않는다)
+  printf 'a.b-hit\naxb-miss\n' >"$TMP/cr.log"
+  out=$(ee "$TMP/cr.log" 'a\.b'); has "커스텀 정규식: a\\.b 일치" "$out" "a.b-hit"; lacks "커스텀 정규식: axb 불일치" "$out" "axb-miss"
+  # 대용량 로그(100KB+)
+  { awk 'BEGIN { for (i = 1; i <= 4000; i++) printf "src/legacy.js:%d:1 warning  something deprecated here\n", i }'; echo "src/main.js:9:1 error final-boom-xyz"; } >"$TMP/big.log"
+  out=$(ee "$TMP/big.log"); check "대용량 로그: 종료 코드 0" test $? -eq 0
+  has "대용량 로그: 끝의 오류 줄 포착" "$out" "final-boom-xyz"
+
+  # test.sh: FAIL_RE 미지정이면 기본 3단계 추출, 지정하면 그 패턴만
+  cp "$p/harness.conf" "$TMP/conf.orig"
+  conf_add "$p" "TEST_CMD='cat \"$TMP/rt.log\"; echo CUSTOMHIT-line; exit 1'"
+  out=$(cd "$p" && scripts/test.sh 2>&1); has "test.sh: FAIL_RE 미지정 → 기본 추출(TypeError)" "$out" "TypeError: cart.total"
+  out=$(cd "$p" && FAIL_RE='CUSTOMHIT' scripts/test.sh 2>&1); has "test.sh: FAIL_RE 지정 → 그 패턴" "$out" "CUSTOMHIT-line"
+  lacks "test.sh: FAIL_RE 지정 → 다른 줄 없음" "$out" "TypeError"
+  cp "$TMP/conf.orig" "$p/harness.conf"
+  conf_add "$p" "LINT_CMD='cat \"$L/eslint-stylish.log\"; exit 1'"
+  out=$(cd "$p" && scripts/check.sh --lint 2>&1); has "check.sh: ESLint 오류 줄 표시" "$out" "41:3   error  Unreachable code"
+  out=$(cd "$p" && CHECK_ERR_RE='Unreachable' scripts/check.sh --lint 2>&1); lacks "check.sh: CHECK_ERR_RE 지정 → 그 패턴만" "$out" "12:5"
+  cp "$TMP/conf.orig" "$p/harness.conf"
+
+  # mask_secrets: 시크릿 값이 하나도 없어도 줄을 그대로 통과시킨다(빈 값 목록 파일 회귀)
+  out=$(cd "$p" && printf 'keep-me-line\n' | bash -c 'source scripts/lib.sh; mask_secrets'); eq "mask_secrets: 시크릿 없음 → 그대로 출력" "$out" "keep-me-line"
+  # smoke.sh: 빌드 실패면 build.log 오류 줄, 기동 실패면 app.log 오류 줄(시크릿 값은 가림)
+  local port=$(( 21000 + $$ % 20000 )) sec="$TMP/extract-secret.env"
+  printf 'DB_PASS=\n' >"$p/.env.example"; printf 'DB_PASS=sup3rSecretValue42\n' >"$sec"; chmod 600 "$sec"
+  conf_add "$p" "SMOKE_PORT=$port"; conf_add "$p" "BOOT_TIMEOUT=5"
+  conf_add "$p" "BUILD_CMD='echo src/x.js:3: error: build-broke-xyz; exit 1'"; conf_add "$p" "START_CMD='true'"
+  out=$(cd "$p" && HARNESS_SECRET_FILE="$sec" scripts/smoke.sh 2>&1); has "smoke.sh: BUILD FAIL → build.log 오류 줄 출력" "$out" "build-broke-xyz"
+  conf_add "$p" "BUILD_CMD=''"; conf_add "$p" "START_CMD='echo \"Error: cannot connect with password \$DB_PASS\"; exit 1'"
+  out=$(cd "$p" && HARNESS_SECRET_FILE="$sec" scripts/smoke.sh 2>&1); has "smoke.sh: BOOT FAIL → app.log 오류 줄 출력" "$out" "Error: cannot connect"
+  check "smoke.sh: (전제) 원본 app.log에는 시크릿 값이 찍혔다" grep -q "sup3rSecretValue42" "$p/.harness/smoke/latest/app.log"
+  lacks "smoke.sh: app.log 출력에서 시크릿 값 가림" "$out" "sup3rSecretValue42"
+  has "smoke.sh: 가린 자리 표시" "$out" "[REDACTED]"
+  cp "$TMP/conf.orig" "$p/harness.conf"
+}
+
+t_loop_guard() {
+  local p out i st
+  p=$(new_proj loopguard); install_kit "$p" >/dev/null 2>&1; commit_all "$p"
+  cp "$p/harness.conf" "$TMP/conf.orig"
+  # 같은 원인 2회 → 경고 없음, 3회 → 경고
+  conf_add "$p" "LINT_CMD='echo \"src/a.js:1: error: same-cause-xyz\"; exit 1'"
+  for i in 1 2; do out=$(cd "$p" && scripts/check.sh --lint 2>&1); done
+  lacks "같은 실패 2회: 경고 없음" "$out" "[loop-guard]"
+  out=$(cd "$p" && scripts/check.sh --lint 2>&1); has "같은 실패 3회 연속: [loop-guard]" "$out" "[loop-guard]"
+  has "경고에 단계 이름" "$out" "3회 연속(LINT)"
+  st=$(cat "$p/.harness/metrics/loop-LINT" 2>/dev/null)
+  check "상태 파일은 '<해시> <횟수>' 한 줄뿐" bash -c '[[ $(awk "END { print NR }" "$1") == 1 ]] && grep -qE "^[0-9]+ [0-9]+$" "$1"' _ "$p/.harness/metrics/loop-LINT"
+  lacks "상태 파일에 로그 원문 없음" "$st" "same-cause-xyz"
+  # Gradle 요약 줄만 같고 실제 오류가 다른 3회 → 경고 없음
+  cat >"$p/lint.sh" <<'EOF'
+n=$(cat .lint-count 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >.lint-count
+case $n in 1) w=alpha ;; 2) w=beta ;; *) w=gamma ;; esac
+echo "FAILURE: Build failed with an exception."; echo "BUILD FAILED in 3s"; echo "Foo.java:1: error: symbol-$w"; exit 1
+EOF
+  cp "$TMP/conf.orig" "$p/harness.conf"; conf_add "$p" "LINT_CMD='bash lint.sh'"
+  for i in 1 2 3; do out=$(cd "$p" && scripts/check.sh --lint 2>&1); done
+  lacks "요약 줄만 같은 서로 다른 실패 3회: 경고 없음" "$out" "[loop-guard]"
+  # 병렬 실행으로 순서가 바뀐 같은 실패(12개) 3회 → 경고
+  for i in 1 2 3; do
+    out=$(cd "$p" && for k in $(seq 1 12); do echo "OrderTest.case$k — expected 1 but was $((i + k))"; done \
+          | { if (( i == 2 )); then sort -r; else cat; fi; } | scripts/loop-guard.sh fail TEST 2>&1)
+  done
+  has "순서만 바뀐 같은 실패 12개 3회: 경고" "$out" "[loop-guard]"
+  # check.sh --lint PASS는 TEST 기록을 지우지 않는다 / test.sh PASS는 지운다
+  cp "$TMP/conf.orig" "$p/harness.conf"; conf_add "$p" "LINT_CMD='true'"; conf_add "$p" "TEST_CMD='true'"
+  (cd "$p" && scripts/check.sh --lint >/dev/null 2>&1)
+  check "check.sh --lint PASS: loop-LINT 삭제" test ! -e "$p/.harness/metrics/loop-LINT"
+  check "check.sh --lint PASS: loop-TEST 유지" test -e "$p/.harness/metrics/loop-TEST"
+  (cd "$p" && scripts/test.sh >/dev/null 2>&1)
+  check "test.sh PASS: loop-TEST 삭제" test ! -e "$p/.harness/metrics/loop-TEST"
+  # 서명을 만들 수 없는 입력(요약 줄뿐)은 세지 않는다
+  out=$(cd "$p" && printf 'FAILURE: Build failed with an exception.\n' | scripts/loop-guard.sh fail ARCH 2>&1)
+  check "요약 줄뿐인 실패: 기록하지 않음" test ! -e "$p/.harness/metrics/loop-ARCH"
+  # smoke.sh 빌드 실패 3회 → 경고
+  cp "$TMP/conf.orig" "$p/harness.conf"
+  conf_add "$p" "SMOKE_PORT=$(( 22000 + $$ % 20000 ))"; conf_add "$p" "START_CMD='true'"
+  conf_add "$p" "BUILD_CMD='echo src/x.js:3: error: build-broke-xyz; exit 1'"
+  for i in 1 2 3; do out=$(cd "$p" && scripts/smoke.sh 2>&1); done
+  has "smoke.sh: 같은 빌드 실패 3회 → [loop-guard]" "$out" "3회 연속(SMOKE)"
+  cp "$TMP/conf.orig" "$p/harness.conf"
+}
+
+t_dispatch_inline() {
+  local p out i a b
+  p=$(new_proj inline); install_kit "$p" >/dev/null 2>&1
+  mkdir -p "$p/src/main" "$p/tests" "$p/docs"
+  for i in $(seq 1 40); do echo "assertEquals($i, svc.calc($i));"; done >"$p/tests/TokenServiceTest.java"
+  echo "class Old {}" >"$p/src/main/OldName.java"
+  commit_all "$p"
+  # 400줄 혼합 diff: 테스트 삭제 30줄 + 소스 60줄 + 대형 테스트 320줄
+  head -10 "$p/tests/TokenServiceTest.java" >"$TMP/t10" && mv "$TMP/t10" "$p/tests/TokenServiceTest.java"
+  for i in $(seq 1 60); do echo "  int order$i() { return $i; }"; done >"$p/src/main/OrderService.java"
+  for i in $(seq 1 320); do echo "  @Test void big$i() { assertTrue(true); }"; done >"$p/tests/BigTest.java"
+  commit_all "$p" mixed
+  out=$(cd "$p" && DRY_RUN=1 DISPATCH_INLINE_BYTES=2500 scripts/dispatch.sh review DI1 HEAD~1..HEAD 2>&1)
+  has "선별 인라인: 안내 문구" "$out" "핵심 파일 선별 diff"
+  has "선별 인라인: 소스(OrderService) 첨부" "$out" "diff --git a/src/main/OrderService.java"
+  lacks "선별 인라인: TokenServiceTest를 1순위로 오분류하지 않음" "$out" "diff --git a/tests/TokenServiceTest.java"
+  has "미첨부 목록: 삭제 numstat 표시" "$out" '`tests/TokenServiceTest.java` (+0 / -30)'
+  has "미첨부 목록: 직접 확인 안내" "$out" "직접 \`git diff HEAD~1..HEAD -- <파일>\`로 확인할 것"
+  a=$(line_of "$out" "tests/TokenServiceTest.java\` (+0"); b=$(line_of "$out" "tests/BigTest.java\` (+320")
+  check "미첨부 목록: 삭제가 많은 테스트가 맨 앞" test "$a" -gt 0 -a "$a" -lt "$b"
+  # 기본 예산: 남은 예산으로 테스트를 3순위 첨부
+  out=$(cd "$p" && DRY_RUN=1 scripts/dispatch.sh review DI2 HEAD~1..HEAD 2>&1)
+  has "기본 예산: 테스트 diff 3순위 첨부" "$out" "diff --git a/tests/TokenServiceTest.java"
+  # 단일 파일이 예산을 넘으면 기존 폴백
+  out=$(cd "$p" && DRY_RUN=1 DISPATCH_INLINE_BYTES=300 scripts/dispatch.sh review DI3 HEAD~1..HEAD 2>&1)
+  has "한 파일도 못 넣으면 기존 '첨부 안 함' 문구" "$out" "diff를 첨부하지 않았다"
+  lacks "한 파일도 못 넣으면 선별 문구 없음" "$out" "핵심 파일 선별 diff"
+  # 작은 diff는 예전과 같다
+  echo "// small" >>"$p/src/main/OrderService.java"; commit_all "$p" small
+  out=$(cd "$p" && DRY_RUN=1 scripts/dispatch.sh review DI4 HEAD~1..HEAD 2>&1)
+  has "작은 diff: 전체 diff 첨부(기존 형식)" "$out" "전체 diff (변경 1줄, 이미 첨부했으므로 다시 실행하지 않아도 된다)"
+  # 기본 예산 32KB: 300줄 이하·약 22KB diff는 통째로 첨부
+  awk 'BEGIN { for (i = 1; i <= 280; i++) printf "export const mediumValue%d = computeSomethingLonger(%d) + anotherCall(%d) + more(%d);\n", i, i, i, i }' >"$p/src/main/Medium.js"
+  commit_all "$p" medium
+  check "(전제) 중간 diff가 16KB 초과·32KB 이하" bash -c 'b=$(git -C "$1" diff HEAD~1..HEAD | wc -c); [ "$b" -gt 16384 ] && [ "$b" -le 32768 ]' _ "$p"
+  out=$(cd "$p" && DRY_RUN=1 scripts/dispatch.sh review DI7 HEAD~1..HEAD 2>&1)
+  has "기본 예산 32KB: 16~32KB diff 전체 첨부" "$out" "전체 diff (변경 280줄"
+  # 이름 변경 + 문서 60개(미첨부 목록 상한 40)
+  git -C "$p" mv src/main/OldName.java src/main/NewName.java; echo "// renamed" >>"$p/src/main/NewName.java"
+  for i in $(seq 1 60); do printf 'line1\nline2\nline3\nline4\nline5\nline6\n' >"$p/docs/page$i.md"; done
+  commit_all "$p" rename-docs
+  out=$(cd "$p" && DRY_RUN=1 scripts/dispatch.sh review DI5 HEAD~1..HEAD 2>&1)
+  has "이름 변경: 새 파일 diff 첨부(--no-renames)" "$out" "diff --git a/src/main/NewName.java"
+  has "이름 변경: 옛 파일 삭제 diff 첨부" "$out" "diff --git a/src/main/OldName.java"
+  has "미첨부 목록 상한: 40개 + 외 20개" "$out" "… 외 20개 (위 --stat 참고)"
+  # 테스트만 바뀐 대형 diff
+  for i in $(seq 1 350); do echo "  @Test void only$i() {}"; done >"$p/tests/OnlyTest.java"; commit_all "$p" tests-only
+  out=$(cd "$p" && DRY_RUN=1 scripts/dispatch.sh review DI6 HEAD~1..HEAD 2>&1)
+  has "테스트만 바뀐 대형 diff: 테스트 diff 첨부" "$out" "diff --git a/tests/OnlyTest.java"
+}
+
 # ── 실행 ───────────────────────────────────────────────────────
-for t in t_meta t_install_empty t_install_stacks t_install_packs t_install_update t_install_hooks t_install_guard t_gates t_orch_cli t_examples t_doctor t_decider_off t_decider_jev; do
+for t in t_meta t_install_empty t_install_stacks t_install_packs t_install_update t_install_hooks t_install_guard t_gates t_orch_cli t_examples t_doctor t_decider_off t_decider_jev t_extract_errors t_loop_guard t_dispatch_inline; do
   [[ -z $FILTER || $t == *"$FILTER"* ]] || continue
   echo; echo "## ${t#t_}"
   $t

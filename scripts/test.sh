@@ -4,15 +4,17 @@
 #   scripts/test.sh --live [인자...]   실제 외부 시스템 테스트 (LIVE_TEST_CMD, 시크릿 파일을 이 프로세스에만 주입.
 #                                      LIVE_TEST_CMD는 harness.conf 값만 — 환경변수로 덮어쓸 수 없다)
 # 명령·리포트 위치는 harness.conf. 요약 숫자와 실패 목록은 JUnit XML(TEST_REPORTS)에서 읽는다(Gradle·pytest·vitest 공통).
-# 통과: 한 줄. 실패: 실패한 테스트·메시지 최대 15줄(XML이 없으면 로그에서 오류 줄) + 전체 로그 경로(.harness/test.log)
+# 통과: 한 줄. 실패: 실패한 테스트·메시지 최대 15줄(XML이 없으면 lib.sh extract_errors로 로그에서 오류 줄) + 전체 로그 경로(.harness/test.log)
+#   FAIL_RE를 지정하면 XML이 없을 때 그 패턴(grep -E)만 쓴다. --live 출력은 시크릿 값을 가린다(mask_secrets).
+#   같은 원인의 실패가 3회 연속이면 [loop-guard] 한 줄이 붙는다(TEST·TEST_LIVE 단계를 따로 센다).
 set -uo pipefail
 unset LIVE_TEST_CMD   # 시크릿과 함께 도는 명령이라 harness.conf 값만 쓴다 (lib.sh도 같은 일을 한다)
 source "$(dirname "$0")/lib.sh"
-FAIL_RE=${FAIL_RE:-'FAILED|FAILURE|error:|ERROR|Exception|expected|but was|What went wrong|\[stack:[^]]*\] FAIL'}   # XML이 없을 때(컴파일 오류 등) 로그에서 찾을 줄
+# FAIL_RE: 사용자가 지정했을 때만 쓴다(기본값을 넣으면 extract_errors가 늘 커스텀 경로로 빠진다)
 
-CMD=${TEST_CMD:-}
+CMD=${TEST_CMD:-}; STAGE=TEST
 if [[ ${1:-} == --live ]]; then
-  shift; CMD=${LIVE_TEST_CMD:-}; [[ -n $CMD ]] || die "harness.conf에 LIVE_TEST_CMD가 없음"
+  shift; CMD=${LIVE_TEST_CMD:-}; STAGE=TEST_LIVE; [[ -n $CMD ]] || die "harness.conf에 LIVE_TEST_CMD가 없음"
   check_required_secrets || exit 1
   env_export_all
 fi
@@ -42,14 +44,15 @@ if (( code == 0 )) && head -1 "$LOG" | grep -q '^SKIP:'; then
   echo "결과: PASS (스킵) $(sed -n '1s/^SKIP:[[:space:]]*//p' "$LOG")"   # scripts/stack-run.sh: 실행한 스택 없음
 elif (( code == 0 )); then
   echo "결과: PASS (${sec}초) ${sum}"
+  "$ROOT/scripts/loop-guard.sh" reset "$STAGE" 2>/dev/null || true
 else
   echo "결과: FAIL (exit $code, ${sec}초) ${sum}"
-  if [[ -n $fails ]]; then echo "$fails"
-  else
-    lines=$(grep -E "$FAIL_RE" "$LOG" | grep -vE '^[[:space:]]+at ' | cut -c1-200 | head -15)
-    [[ -n $lines ]] || lines=$(grep -vE '^[[:space:]]*$' "$LOG" | tail -15 | cut -c1-200)   # 패턴에 안 걸리면 끝부분
-    [[ -z $lines ]] || printf '%s\n' "$lines"
-  fi
+  if [[ -n $fails ]]; then lines=$fails
+  else lines=$(extract_errors "$LOG" 15 "${FAIL_RE:-}"); fi
+  [[ $STAGE == TEST_LIVE && -n $lines ]] && lines=$(printf '%s\n' "$lines" | mask_secrets)   # 시크릿이 주입된 실행의 출력
+  [[ -z $lines ]] || printf '%s\n' "$lines"
   echo "전체 로그: .harness/test.log"
+  lg=$(printf '%s\n' "$lines" | "$ROOT/scripts/loop-guard.sh" fail "$STAGE" 2>/dev/null) || true
+  [[ -z $lg ]] || echo "$lg"
 fi
 exit $code

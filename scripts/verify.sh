@@ -8,11 +8,11 @@
 #       .harness/verify/latest 는 직전 실행을 가리킨다. 실패·중단으로 끝나도 summary.md와 latest는 갱신된다.
 # 보안: VERIFY_CMD는 harness.conf 값만 쓴다(환경변수로 덮어쓸 수 없다). 시크릿을 주입하지 않는다 —
 #       자격증명이 필요한 검증은 사람이 scripts/run-local.sh 로 실행하거나 scripts/test.sh --live 를 쓴다.
-# 출력: 통과는 한 줄. 실패는 오류 핵심 최대 15줄 + .harness/verify/latest/run.log 경로.
+# 출력: 통과는 한 줄. 실패는 오류 핵심 최대 15줄(lib.sh extract_errors, CHECK_ERR_RE를 지정하면 그 패턴) + .harness/verify/latest/run.log 경로.
+#       같은 원인의 실패가 3회 연속이면 [loop-guard] 한 줄이 붙는다(VERIFY 단계).
 set -uo pipefail
 unset VERIFY_CMD START_CMD BUILD_CMD   # 환경변수 덮어쓰기 차단 (lib.sh도 같은 일을 한다 — 이중 방어)
 source "$(dirname "$0")/lib.sh"
-ERR_RE=${CHECK_ERR_RE:-'[Ee]rror|ERROR|[Ww]arning|[Vv]iolat|FAIL|✖|✗|[^[:space:]]+:[0-9]+(:[0-9]+)?'}
 
 if [[ -z ${VERIFY_CMD:-} ]]; then
   [[ -n ${START_CMD:-} ]] && exec "$ROOT/scripts/smoke.sh" "$@"
@@ -69,12 +69,14 @@ RUN_SEC=$(( $(date +%s) - t0 ))
 if (( code == 0 )); then
   RESULT=PASS
   echo "결과: PASS (${RUN_SEC}초) — 요약: .harness/verify/latest/summary.md"
+  "$ROOT/scripts/loop-guard.sh" reset VERIFY 2>/dev/null || true
   exit 0
 fi
 RESULT=FAIL
 echo "결과: FAIL (exit $code, ${RUN_SEC}초)"
-lines=$(grep -E "$ERR_RE" "$OUT/run.log" | grep -vE '^[[:space:]]+at ' | cut -c1-200 | head -15)
-[[ -n $lines ]] || lines=$(grep -vE '^[[:space:]]*$' "$OUT/run.log" | tail -15 | cut -c1-200)   # 패턴에 안 걸리면 끝부분
+lines=$(extract_errors "$OUT/run.log" 15 "${CHECK_ERR_RE:-}")
 if [[ -n $lines ]]; then printf '%s\n' "$lines" | sed 's/^/  /'; else echo "  (출력 없음)"; fi
 echo "  전체 로그: .harness/verify/latest/run.log"
+lg=$(printf '%s\n' "$lines" | "$ROOT/scripts/loop-guard.sh" fail VERIFY 2>/dev/null) || true
+[[ -z $lg ]] || echo "  $lg"
 exit 1

@@ -47,11 +47,7 @@ fi
 
 RANGE=${1:-}
 [[ $RANGE == *..* ]] || die "사용법: scripts/gate-commit.sh <A..B 범위>"
-PRIV_RE=${GATE_PRIV_RE:-'(^|/)(scripts|\.harness|\.githooks|\.claude)/|(^|/)harness\.conf$|(^|/)\.env\.example$|[Aa]uth|[Ss]ecur|[Ll]ogin|[Pp]assword|[Cc]redential|[Pp]ermission|[Jj]wt|[Oo][Aa]uth|[Cc]rypt|[Ss]ession|[Tt]oken'}
-CONTRACT_RE=${GATE_CONTRACT_RE:-'openapi|swagger|\.proto$|\.graphql$|[Ss]chema|[Cc]ontract|/dto/|Dto\.|(Request|Response)\.(java|kt|ts|py)$|(^|/)docs/design|(^|/)AGENTS\.md$'}
-DOC_RE='\.(md|markdown|txt|rst|adoc)$|(^|/)(LICENSE|CHANGELOG)[^/]*$|(^|/)docs/.*\.(png|jpe?g|gif|webp|svg|pdf)$'
-TEST_PATH_RE=${GATE_TEST_RE:-'(^|/)(test|tests|__tests__|spec|e2e|loadtest|load-tests?|perf-tests?)/|[._-](test|spec)\.'}
-CI_PATH_RE='(^|/)\.github/|(^|/)\.gitlab-ci\.ya?ml$|(^|/)\.circleci/|(^|/)Jenkinsfile$|(^|/)\.buildkite/'
+# PRIV_RE·CONTRACT_RE·DOC_RE·TEST_PATH_RE·CI_PATH_RE는 lib.sh에 있다(dispatch.sh와 공유, GATE_*_RE로 덮어쓴다)
 COMMENT_RE='^[[:space:]]*($|//|#|/\*|\*|\*/|<!--|-->|--[[:space:]]|;|"""|'"'''"')'
 
 files=$(git -c core.quotePath=false diff --name-only "$RANGE") || die "git diff 실패: $RANGE"

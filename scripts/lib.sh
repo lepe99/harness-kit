@@ -36,6 +36,78 @@ load_conf() {
 unset VERIFY_CMD START_CMD BUILD_CMD LIVE_TEST_CMD
 load_conf "$ROOT/harness.conf" "TEST_CMD TEST_REPORTS LINT_CMD ARCH_CHECK_CMD HEALTH_PATH SMOKE_PORT BOOT_TIMEOUT"
 
+# 경로 분류 (grep -E). gate-commit.sh(리뷰 강도)와 dispatch.sh(대형 diff 선별 인라인)가 함께 쓴다.
+#   harness.conf를 읽은 뒤에 정의해야 harness.conf의 GATE_*_RE가 기본값을 덮어쓴다.
+PRIV_RE=${GATE_PRIV_RE:-'(^|/)(scripts|\.harness|\.githooks|\.claude)/|(^|/)harness\.conf$|(^|/)\.env\.example$|[Aa]uth|[Ss]ecur|[Ll]ogin|[Pp]assword|[Cc]redential|[Pp]ermission|[Jj]wt|[Oo][Aa]uth|[Cc]rypt|[Ss]ession|[Tt]oken'}
+CONTRACT_RE=${GATE_CONTRACT_RE:-'openapi|swagger|\.proto$|\.graphql$|[Ss]chema|[Cc]ontract|/dto/|Dto\.|(Request|Response)\.(java|kt|ts|py)$|(^|/)docs/design|(^|/)AGENTS\.md$'}
+DOC_RE='\.(md|markdown|txt|rst|adoc)$|(^|/)(LICENSE|CHANGELOG)[^/]*$|(^|/)docs/.*\.(png|jpe?g|gif|webp|svg|pdf)$'
+TEST_PATH_RE=${GATE_TEST_RE:-'(^|/)(test|tests|__tests__|spec|e2e|loadtest|load-tests?|perf-tests?)/|[._-](test|spec)\.'}
+CI_PATH_RE='(^|/)\.github/|(^|/)\.gitlab-ci\.ya?ml$|(^|/)\.circleci/|(^|/)Jenkinsfile$|(^|/)\.buildkite/'
+
+# extract_errors <로그> [최대 줄=15] [커스텀 정규식]: 실패 로그에서 메인에게 보여 줄 핵심 줄(각 200자 이하)을 뽑는다.
+#   커스텀 정규식(CHECK_ERR_RE·FAIL_RE를 사용자가 지정한 경우): 예전과 같은 grep -E로 거른다(엔진이 바뀌면 \b·\. 해석이 달라진다).
+#   기본: 1순위 오류 줄 → 2순위 "파일:줄" 위치 줄 → 3순위 경고 줄 순으로 채우고, 출력은 원래 줄 순서를 지킨다.
+#     위치가 있어도 경고 줄은 3순위다. 들여쓴 줄을 뽑으면 바로 위 경로 헤더 줄(ESLint stylish의 파일 경로)도 함께 뽑는다.
+#     아무것도 안 걸리면 로그 끝(빈 줄 제외). 파일을 awk가 끝까지 읽으므로 SIGPIPE가 없다.
+#   정규식은 awk 리터럴로만 쓴다(-v로 넘기면 이스케이프가 먼저 풀린다). mawk 호환을 위해 {n} 반복 표기를 쓰지 않는다.
+extract_errors() {
+  local log=$1 max=${2:-15} re=${3:-} out
+  [[ -f $log && $max =~ ^[0-9]+$ ]] && (( max > 0 )) || return 0
+  if [[ -n $re ]]; then
+    out=$(grep -E -- "$re" "$log" | grep -vE '^[[:space:]]+at ' | cut -c1-200 | head -n "$max")
+    [[ -n $out ]] || out=$(grep -vE '^[[:space:]]*$' "$log" | tail -n "$max" | cut -c1-200)   # 패턴에 안 걸리면 끝부분
+    [[ -z $out ]] || printf '%s\n' "$out"
+    return 0
+  fi
+  LC_ALL=C awk -v max="$max" '
+    function take(r,   h) {
+      if ((r in picked) || used >= max) return
+      h = hdr[r]
+      if (h && !(h in picked) && used + 2 <= max) { picked[h] = 1; used++ }
+      picked[r] = 1; used++
+    }
+    { sub(/\r$/, "") }
+    /^[[:space:]]*$/ { next }
+    {
+      nb++; ring[nb % max] = $0
+      if ($0 !~ /^[[:space:]]/) {   # 들여쓰지 않은 줄: 경로 문자로만 된 경로면 헤더, 아니면 헤더 묶음이 끝난다
+        if ($0 ~ /^[A-Za-z0-9_.@~:\/\\-]+$/ && $0 ~ /[\/\\]/) { cur = NR; curtext = $0 } else cur = 0
+      }
+    }
+    /^[[:space:]]+at / { next }
+    {
+      if ($0 ~ /(ERROR|Error|error)(:|\[|[[:space:]]|$)|FAIL|FATAL|Exception|Violation|panic:|fatal:|✖|✗|expected .* but was/) k = 1
+      else if ($0 ~ /[Ww]arning|WARN/) k = 3
+      else if ($0 ~ /[^[:space:]]+:[0-9]+/) k = 2
+      else next
+      if (cnt[k] >= max) next
+      cnt[k]++; idx[k, cnt[k]] = NR; text[NR] = $0
+      if (cur && $0 ~ /^[[:space:]]/) { hdr[NR] = cur; text[cur] = curtext }
+    }
+    END {
+      for (k = 1; k <= 3; k++) for (i = 1; i <= cnt[k]; i++) take(idx[k, i])
+      if (used == 0) {
+        s = nb - max + 1; if (s < 1) s = 1
+        for (i = s; i <= nb; i++) print substr(ring[i % max], 1, 200)
+        exit
+      }
+      for (r = 1; r <= NR; r++) if (r in picked) print substr(text[r], 1, 200)
+    }' "$log"
+  return 0
+}
+
+# mask_secrets: 표준 입력의 줄에서 시크릿 파일 값(8자 이상)과 REDACT_RE 패턴을 [REDACTED]로 바꿔 출력한다.
+#   시크릿이 주입된 프로세스의 로그(앱·live 테스트)를 메인에게 보여 줄 때 쓴다. 준비에 실패하면 아무것도 출력하지 않는다.
+mask_secrets() {
+  local vals
+  vals=$(mktemp "${TMPDIR:-/tmp}/mask.XXXXXX") || { cat >/dev/null; return 1; }
+  if ! secret_values_to "$vals"; then rm -f "$vals"; cat >/dev/null; return 1; fi
+  LC_ALL=C awk 'FILENAME == ARGV[1] { i = index($0, "\t"); if (i) v[++n] = substr($0, i + 1); next }   # FNR == NR은 첫 파일이 비면 틀린다
+    { for (k = 1; k <= n; k++) while ((p = index($0, v[k])) > 0) $0 = substr($0, 1, p - 1) "[REDACTED]" substr($0, p + length(v[k])); print }' \
+    "$vals" - | sed -E "s/$REDACT_RE/[REDACTED]/g"
+  rm -f "$vals"
+}
+
 # load_models: 역할 슬롯·오케스트레이터. .harness/models.env(팀 기본, 커밋) → .harness/models.local.env(개인, gitignore) 순으로 덮어쓴다.
 #   호출 시점의 환경변수가 둘보다 우선한다(예: ROLE_REVIEW=... scripts/dispatch.sh review ...). 여러 번 불러도 결과가 같다.
 _MODEL_KEYS="MAIN_VENDOR ORCH_BACKEND ROLE_REVIEW ROLE_REVIEW_FALLBACK ROLE_AUDIT ROLE_TASK ROLE_FAST DECIDER_PROVIDER DECIDER_BASE_URL DECIDER_MODEL DECIDER_TIMEOUT_SEC DECIDER_MODE"

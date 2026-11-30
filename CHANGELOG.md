@@ -3,6 +3,36 @@
 harness-kit의 변경 이력. 최신이 위. 현재 사용법은 [`README.md`](./README.md)에 있다.
 이 파일은 키트 안내문이라 프로젝트에 복사하지 않는다(`install.sh`의 제외 목록).
 
+## v4.2.0 — 2026-11-30 · 0토큰 메인 컨텍스트 보호 · 대형 diff 선별 인라인
+메인 세션이 실패 로그를 통째로 열거나 같은 실패를 반복하는 비용과, 큰 diff에서 리뷰어가 `git diff`를 여러 번 부르는 비용을 줄였다.
+전부 0토큰 규칙이라 `DECIDER_PROVIDER="none"`에서도 동작한다. 상시 로드 문서는 그대로다(111줄 / 10,781바이트).
+
+**추가**
+- `scripts/lib.sh` `extract_errors`: `check.sh`·`test.sh`(JUnit XML이 없을 때)·`verify.sh`·`smoke.sh`가 같은 방식으로 실패 로그의 핵심 15줄을 뽑는다.
+  - ① 오류 줄 → ② `파일:줄` 위치 줄 → ③ 경고 줄 순으로 채우고 원래 순서대로 출력한다. 위치가 있어도 경고 줄은 ③이다.
+  - 소문자 `error`(ESLint·tsc·javac·rustc)와 이름 끝 `Error:`(`AssertionError`·`TypeError`)를 잡는다. 단독 `expected`는 잡음이라 `expected … but was`만 본다.
+  - 들여쓴 오류 줄을 뽑으면 바로 위 경로 헤더 줄(ESLint stylish의 파일 경로)도 함께 뽑는다.
+- `scripts/loop-guard.sh`: 같은 원인의 실패가 3회 연속이면 `[loop-guard]` 한 줄로 알린다(LINT·ARCH·TEST·TEST_LIVE·VERIFY·SMOKE 단계별, 통과하면 초기화).
+  - 서명: 요약 줄(`FAILURE: Build failed`·`✖ N problems` 등)을 빼고 경로·줄 번호·숫자·UUID·16진수를 정규화해 정렬한 뒤 해시한다. `클래스.메서드 — 메시지`는 테스트 이름을 그대로 둔다.
+  - `.harness/metrics/loop-<단계>`에 `<해시> <횟수>`만 저장한다. `LOOP_GUARD_THRESHOLD`(기본 3).
+- `scripts/dispatch.sh review`: 300줄·32KB를 넘는 diff를 통째로 포기하지 않고 핵심 파일 diff를 32KB 안에 골라 첨부한다.
+  - 테스트·문서·CI·스냅샷·바이너리를 먼저 분리한 뒤 ① `PRIV_RE`·`CONTRACT_RE` → ② 나머지 소스 → ③ 테스트(예산이 남을 때) 순, 같은 순위 안에서는 경로순 first-fit.
+  - 미첨부 파일은 `(+추가 / -삭제)`와 "직접 확인할 것" 안내로 나열한다. 삭제가 많은 테스트 파일이 맨 앞, 최대 `DISPATCH_UNLISTED_MAX`(40)개.
+  - 이름 변경은 `--no-renames`로 "삭제 + 추가"로 다룬다. diff는 한 번만 만들어 파일별로 나눈다.
+  - 오프라인 실측(194커밋 중 16KB 상한 초과 91건, `DRY_RUN` 재생): 프로덕션 변경 줄 커버리지 중앙값 16KB 40.7% → 24KB 72.0% → 32KB 100%(평균 48.8% → 68.8% → 79.6%), 1개 이상 첨부 97.8% → 97.8% → 100%.
+- `smoke.sh`: 빌드·기동 실패 때 경로만이 아니라 `build.log`·`app.log`의 오류 줄을 함께 출력한다.
+- `scripts/lib.sh` `mask_secrets`: 시크릿이 주입된 실행의 출력(`smoke.sh` 기동 로그, `test.sh --live`)에서 시크릿 파일 값과 키 패턴을 `[REDACTED]`로 가린다.
+
+**변경**
+- `DISPATCH_INLINE_BYTES` 기본값 16384 → **32768**(≈ 8~10K 토큰). 300줄 이하이면서 16~32KB인 diff도 이제 통째로 첨부한다. 미첨부 파일은 리뷰어가 결국 따로 읽고, 도구 호출마다 대화 전체가 다시 입력되므로 처음에 첨부하는 쪽이 대개 싸다. 예전 값이 필요하면 `DISPATCH_INLINE_BYTES=16384`.
+- `PRIV_RE`·`CONTRACT_RE`·`DOC_RE`·`TEST_PATH_RE`·`CI_PATH_RE`를 `gate-commit.sh`에서 `lib.sh`로 옮겼다(`dispatch.sh`와 공유, `GATE_*_RE` 덮어쓰기 그대로).
+- `test.sh`: `FAIL_RE` 기본값을 없앴다. 지정하지 않으면 `extract_errors` 기본 추출을 쓰고, 지정하면 예전처럼 그 패턴(`grep -E`)만 쓴다. `CHECK_ERR_RE`도 같다.
+
+**키트 저장소**
+- `tests/fixtures/logs/`: ESLint stylish·tsc·Gradle javac·pytest·vitest·ruff 실패 로그.
+- `tests/smoke-kit.sh`: `t_extract_errors`(도구별 추출·순서·커스텀 패턴·100KB 로그·smoke 출력·시크릿 가림), `t_loop_guard`(2회/3회·요약 줄 오탐·순서 흔들림·단계별 초기화·저장 형식), `t_dispatch_inline`(분류·first-fit·numstat 목록·이름 변경·목록 상한·테스트만 변경·작은 diff 불변).
+- `CONTRIBUTING.md`: awk 이식성 규칙(`-v` 정규식 금지, `{n}` 금지, `FNR == NR` 금지).
+
 ## v4.1.1 — 2026-11-30 · 첫 공개 릴리스 · 온보딩
 공개 저장소의 첫 버전이다. 아래 v4.1과 "공개 릴리스 준비" 항목을 모두 포함한다.
 

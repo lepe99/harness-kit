@@ -1,0 +1,49 @@
+> Task :compileJava
+/home/user/app/src/main/java/com/example/Legacy.java:3: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:6: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:9: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:12: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:15: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:18: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:21: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:24: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:27: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:30: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:33: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:36: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:39: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:42: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:45: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:48: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:51: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:54: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:57: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/Legacy.java:60: warning: [deprecation] Date(int,int,int) in Date has been deprecated
+/home/user/app/src/main/java/com/example/OrderService.java:42: error: cannot find symbol
+        return repository.findAllByStatus(status);
+                         ^
+  symbol:   method findAllByStatus(Status)
+  location: variable repository of type OrderRepository
+/home/user/app/src/main/java/com/example/OrderService.java:57: error: incompatible types: String cannot be converted to Long
+        Long id = request.getId();
+                                ^
+Note: Some input files use unchecked or unsafe operations.
+2 errors
+20 warnings
+
+> Task :compileJava FAILED
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':compileJava'.
+> Compilation failed; see the compiler error output for details.
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 3s
+1 actionable task: 1 executed

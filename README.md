@@ -1,7 +1,7 @@
 # harness-kit
 
 > **Claude Code · Codex · Gemini CLI로 실제 프로젝트를 개발할 때 쓰는 경량 운영 하네스**  
-> 버전 **v4.1.1** (2026-11-30) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`examples/`](./examples/) · [MIT](./LICENSE)
+> 버전 **v4.2.0** (2026-11-30) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`examples/`](./examples/) · [MIT](./LICENSE)
 
 별도 서버나 프레임워크 없이, **짧은 규칙 파일(111줄)과 쉘 스크립트**를 프로젝트에 복사해 바로 씁니다.  
 핵심 목표는 세 가지입니다. **토큰은 아끼고, 시크릿은 지키고, 에이전트가 짠 코드의 품질을 기계적으로 끌어올리는 것.**
@@ -290,6 +290,13 @@ ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 검증
 
 ## 결정론적 게이트
 `scripts/check.sh`는 `harness.conf`의 `LINT_CMD` → `ARCH_CHECK_CMD` → `scripts/test.sh`를 순서대로 실행하고 단계별 1줄만 출력합니다. 실패 시 핵심 오류 최대 15줄과 로그 경로(`.harness/check.log`, `.harness/test.log`)를 보여 줍니다.
+- **오류 우선 추출**(`check.sh`·`test.sh`·`verify.sh`·`smoke.sh` 공통): 15줄은 ① 오류 줄(`error`·`Error:`·`FAIL`·`Exception`·`✖` 등) → ② `파일:줄` 위치 줄 → ③ 경고 줄 순으로 채우고 원래 순서대로 보여 줍니다. 경고가 앞에 많아도 실제 오류가 밀려나지 않고, ESLint처럼 파일 경로가 위 헤더 줄에만 있는 출력은 그 경로 줄도 함께 보여 줍니다. `test.sh`는 JUnit XML이 있으면 실패 목록을 먼저 씁니다.
+  - 예전 방식이 필요하면 `CHECK_ERR_RE`(check·verify)·`FAIL_RE`(test)에 패턴을 지정합니다. 지정하면 그 패턴(`grep -E`)에 걸린 줄만 보여 줍니다.
+  - `smoke.sh`는 빌드·기동 실패 때 `build.log`·`app.log`의 오류 줄을 함께 출력합니다. 앱은 시크릿과 함께 돌기 때문에 이 출력과 `test.sh --live` 출력은 시크릿 값을 `[REDACTED]`로 가립니다.
+- **반복 실패 루프 브레이커**(`scripts/loop-guard.sh`): 같은 원인의 실패가 **3회 연속**이면 `[loop-guard] ⚠ 동일 원인 실패 3회 연속(TEST) — …` 한 줄이 붙습니다. 같은 방향의 재시도를 멈추고 원인을 다시 보라는 신호입니다.
+  - 단계(LINT·ARCH·TEST·TEST_LIVE·VERIFY·SMOKE)별로 따로 세고, 그 단계가 통과하면 기록을 지웁니다. 2회는 TDD의 정상 흐름이라 알리지 않습니다(`LOOP_GUARD_THRESHOLD`로 조정).
+  - "같은 원인"은 오류 줄에서 경로·줄 번호·숫자·UUID를 정규화한 서명으로 판단합니다. `FAILURE: Build failed`처럼 매번 같은 요약 줄은 서명에서 빼고, 실패 순서만 바뀐 경우는 같은 원인으로 봅니다.
+  - `.harness/metrics/loop-<단계>`에 `<해시> <횟수>`만 저장합니다(로그 원문 없음). 외부 호출이 없어 `DECIDER_PROVIDER="none"`에서도 동작합니다.
 - 비운 단계는 `미설정`으로 표시하고 통과합니다(`scripts/test.sh` 단독 호출은 `TEST_CMD` 없으면 실패).
 - 커스텀 린트·경계 규칙은 오류 메시지에 **금지 이유 + 대안 API/모듈**을 함께 적어 에이전트가 바로 고치게 합니다.
 - **`.githooks/pre-commit`**: 비밀 파일(`.env`·`*.pem`)·키 패턴·시크릿 파일 실제 값을 커밋 전에 차단합니다(fail-closed). 허용 패턴(`MD_ALLOW_RE`) 밖의 새 `.md`는 경고만, `PRECOMMIT_LINT=1`이면 `check.sh --lint` 실패 시 차단합니다.
@@ -350,6 +357,10 @@ ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 리뷰
 ```
 - `ROLE_REVIEW`가 `MAIN_VENDOR`와 같은 벤더면 `ROLE_REVIEW_FALLBACK`으로 자동 전환합니다.
 - 300줄 이하 diff는 프롬프트에 인라인 첨부, 40줄 이하는 thinking을 `low`로 낮춥니다. `DRY_RUN=1`로 미리 볼 수 있습니다.
+- 300줄 또는 32KB(`DISPATCH_INLINE_MAX`·`DISPATCH_INLINE_BYTES`, 32KB ≈ 8~10K 토큰)를 넘는 diff는 **핵심 파일만 골라** 32KB 안에 첨부합니다(리뷰어가 `git diff`를 여러 번 부르는 왕복을 줄입니다).
+  - 순서: ① 권한·보안·계약 파일(`PRIV_RE`·`CONTRACT_RE`) → ② 나머지 소스 → ③ 테스트(예산이 남을 때만). 문서·CI·스냅샷·바이너리는 첨부하지 않습니다. 같은 순위 안에서는 경로순이고, 예산에 안 맞는 파일은 건너뛰고 다음 파일을 넣습니다.
+  - 첨부하지 못한 파일은 `(+추가 / -삭제)`와 함께 나열하고 "직접 확인할 것"을 안내합니다. 삭제가 많은 테스트 파일(테스트 약화 의심)을 맨 앞에 두고, 최대 `DISPATCH_UNLISTED_MAX`(40)개까지 적습니다.
+  - 실측(대형 커밋이 많은 프로젝트, 194커밋 중 91건이 16KB 상한 초과): 프로덕션 변경 줄 커버리지 중앙값이 16KB에서 40.7%, 32KB에서 100%(평균 79.6%)였습니다. 미첨부 파일은 어차피 리뷰어가 따로 읽어야 하고, 도구 호출마다 대화 전체가 다시 입력되므로 처음에 첨부하는 편이 대개 싸서 기본값을 32KB로 둡니다.
 
 ## 오케스트레이터 어댑터 (`ORCH_BACKEND`)
 기본값 `cli`는 외부 도구 없이 벤더 CLI를 **읽기 전용 백그라운드 프로세스**로 띄웁니다(전체 권한·bypass 모드 금지).

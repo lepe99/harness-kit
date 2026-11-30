@@ -1,0 +1,26 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.1, pytest-8.0.0, pluggy-1.4.0
+rootdir: /home/user/app
+collected 12 items
+
+tests/test_orders.py ..F.........                                        [100%]
+
+=================================== FAILURES ===================================
+___________________________ test_total_with_discount ___________________________
+
+    def test_total_with_discount():
+        order = Order(items=[Item(price=100)], discount=0.1)
+>       assert order.total() == 90
+E       AssertionError: assert 100 == 90
+E        +  where 100 = <bound method Order.total of Order(items=[Item(price=100)])>()
+
+tests/test_orders.py:27: AssertionError
+=============================== warnings summary ===============================
+app/models.py:3
+  /home/user/app/app/models.py:3: DeprecationWarning: datetime.utcnow() is deprecated
+    from datetime import datetime
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_orders.py::test_total_with_discount - AssertionError: assert 100 == 90
+=================== 1 failed, 11 passed, 1 warning in 0.12s ====================

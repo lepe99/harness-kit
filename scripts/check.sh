@@ -4,12 +4,12 @@
 #   scripts/check.sh --lint    LINT·ARCH만 실행(테스트 없음)
 #   scripts/check.sh --all     실패해도 세 단계를 끝까지 실행해 위반 목록 전체를 본다
 # 명령은 harness.conf(LINT_CMD·ARCH_CHECK_CMD·TEST_CMD). 비운 단계는 건너뛰고 마지막 줄에 "미설정"으로 표시한다.
-# 실패: 단계마다 오류 핵심 최대 15줄 + 전체 로그 경로. LINT·ARCH 로그는 .harness/check.log, TEST 로그는 기존 .harness/test.log
+# 실패: 단계마다 오류 핵심 최대 15줄(lib.sh extract_errors: 오류 → 위치 → 경고 순) + 전체 로그 경로. LINT·ARCH 로그는 .harness/check.log, TEST 로그는 기존 .harness/test.log
+#       같은 원인의 실패가 3회 연속이면 [loop-guard] 한 줄이 붙는다(scripts/loop-guard.sh, 단계별로 센다).
 # 개별 테스트만 다시 돌릴 때는 scripts/test.sh --tests ... 를 직접 쓴다.
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
-# 오류 줄로 보는 패턴: eslint·ruff·checkstyle(파일:줄), depcruise(error), ArchUnit(Violation), 일반 실패 문구
-ERR_RE=${CHECK_ERR_RE:-'[Ee]rror|ERROR|[Ww]arning|[Vv]iolat|FAIL|✖|✗|[^[:space:]]+:[0-9]+(:[0-9]+)?'}
+# 오류 줄 추출은 lib.sh extract_errors. CHECK_ERR_RE를 지정하면 그 패턴(grep -E)만 쓴다(예전 동작)
 
 MODE=default
 case ${1:-} in
@@ -30,7 +30,7 @@ UNSET=""   # 비운 단계는 fail-fast로 멈춰도 마지막 줄에 보이도�
 
 # stage <이름> <명령>: 명령을 실행해 한 줄 요약. 실패하면 오류 핵심만 화면에, 전체는 check.log에 남긴다
 stage() {
-  local name=$1 cmd=$2 out code t0 sec lines
+  local name=$1 cmd=$2 out code t0 sec lines lg
   [[ -n $cmd ]] || return 0
   out=$(mktemp) || { echo "[$name] FAIL (임시 파일 생성 실패)"; FAILED="$FAILED $name"; return 1; }
   t0=$(date +%s)
@@ -41,12 +41,14 @@ stage() {
     echo "[$name] PASS (스킵) $(sed -n '1s/^SKIP:[[:space:]]*//p' "$out")"   # scripts/stack-run.sh: 실행한 스택 없음(문서만 변경 등)
   elif (( code == 0 )); then
     echo "[$name] PASS (${sec}초)"
+    "$ROOT/scripts/loop-guard.sh" reset "$name" 2>/dev/null || true
   else
     echo "[$name] FAIL (exit $code, ${sec}초)"
-    lines=$(grep -E "$ERR_RE" "$out" | grep -vE '^[[:space:]]+at ' | cut -c1-200 | head -15)
-    [[ -n $lines ]] || lines=$(grep -vE '^[[:space:]]*$' "$out" | tail -15 | cut -c1-200)   # 패턴에 안 걸리면 끝부분
+    lines=$(extract_errors "$out" 15 "${CHECK_ERR_RE:-}")
     if [[ -n $lines ]]; then printf '%s\n' "$lines" | sed 's/^/  /'; else echo "  (출력 없음)"; fi
     echo "  전체 로그: .harness/check.log"
+    lg=$(printf '%s\n' "$lines" | "$ROOT/scripts/loop-guard.sh" fail "$name" 2>/dev/null) || true
+    [[ -z $lg ]] || echo "  $lg"
     FAILED="$FAILED $name"
   fi
   rm -f "$out"
