@@ -10,6 +10,21 @@ KEEP=1 /bin/bash tests/smoke-kit.sh     # 실패 조사용: 임시 폴더를 남
 ```
 PR을 올리면 CI(`.github/workflows/ci.yml`)가 `ubuntu-latest`와 `macos-latest`(PATH를 바꿔 `/bin/bash` 3.2 강제)에서 같은 테스트를 돌립니다.
 
+### 로컬 개발 환경
+```bash
+git config core.hooksPath .githooks     # 클론 후 한 번: 키트 자신의 pre-commit(키 형태·시크릿 파일 값 검사)으로 커밋을 지킨다
+tests/linux.sh                          # Docker(ubuntu:24.04)에서 같은 테스트 — macOS만 돌리면 GNU 도구 차이를 놓친다
+```
+- pre-commit은 `../.secrets/harness-kit.env`(클론 폴더 이름 기준)의 값을 커밋 내용과 대조합니다. 의사결정 레이어를 실측할 키도 여기에 둡니다(값은 어디에도 출력되지 않습니다).
+- 키트 폴더 안에서 스크립트를 돌려 생긴 `.harness/models.local.env`·`.harness/metrics/` 등은 `.gitignore`와 `install.sh`의 `RUNTIME_EX`가 모두 막습니다(커밋·설치 복사 안 됨).
+- 의사결정 레이어(TypeSafe Jev)를 고쳤다면 실제 API로 다시 실측합니다:
+  ```bash
+  # .harness/models.local.env: DECIDER_PROVIDER="jev", DECIDER_BASE_URL="https://api.typesafe.ai/v1/systemone"
+  scripts/decide.sh --probe                                   # 스키마·지연·토큰 확인
+  scripts/decide.sh --probe --record tests/fixtures/decider/  # 응답 형태가 바뀌었으면 픽스처 갱신(키·계정 정보는 저장되지 않음)
+  ```
+  `tests/smoke-kit.sh`의 mock 서버는 이 실측 픽스처를 틀로 응답합니다. 손으로 만든 응답으로 바꾸지 않습니다.
+
 ## 꼭 지킬 원칙
 
 ### 1. 상시 로드 문서 크기 가드 — 111줄 / 10,785바이트
@@ -21,7 +36,10 @@ PR을 올리면 CI(`.github/workflows/ci.yml`)가 `ubuntu-latest`와 `macos-late
 macOS 기본 `/bin/bash`는 3.2입니다. 모든 `.sh`는 `/bin/bash -n`을 통과하고 3.2에서 동작해야 합니다.
 - 쓰지 않는 것: `declare -A`(연관 배열), `mapfile`/`readarray`, `${var,,}`·`${var^^}`, `[[ -v name ]]`, `&>>`, `|&`, 음수 배열 인덱스, `$EPOCHSECONDS`, `coproc`.
 - `set -u`에서 빈 배열은 `"${arr[@]}"`가 오류입니다 → `${arr[@]+"${arr[@]}"}`.
-- 도구 차이: `sed -i` 대신 임시 파일 + `mv`(또는 `cat tmp > file`로 권한 유지), `grep -P` 금지, `stat`은 `stat -f %Lp … || stat -c %a …`, `date -d` 금지, `readlink -f` 대신 `cd … && pwd -P`.
+- 도구 차이: `sed -i` 대신 임시 파일 + `mv`(또는 `cat tmp > file`로 권한 유지), `grep -P` 금지, `date -d` 금지, `readlink -f` 대신 `cd … && pwd -P`.
+- `stat`은 **GNU를 먼저**: `stat -c %a … 2>/dev/null || stat -f %Lp …`. GNU에서 `stat -f`는 "파일시스템 정보" 옵션이라, 실패하면서도 정보를 stdout에 찍어 값이 깨집니다(v4.1.1에서 env-check가 Linux에서 늘 FAIL이던 원인).
+- `$변수` 바로 뒤에 한글·기호를 붙이지 않습니다(`"$CF에"` ✗ → `"${CF}에"`). UTF-8 로캘의 Bash 3.2는 그 글자까지 변수 이름으로 읽어 `unbound variable`로 끝납니다. `tests/smoke-kit.sh`의 `t_meta`가 검사합니다.
+- `set -o pipefail`에서 파이프 뒤쪽이 먼저 끝나는 구조(`… | grep -q`, `… | head`)를 피합니다. 입력이 64KB(파이프 버퍼)를 넘으면 앞쪽이 SIGPIPE(141)로 죽어 판정이 뒤집히거나(`! … | grep -q`) `set -e`에서 스크립트가 멈춥니다. 입력은 here-string(`grep -q … <<<"$x"`)이나 파일로 주고, 자르기는 끝까지 읽는 `awk`로 합니다. 회귀 테스트는 100KB 이상 입력으로 만듭니다.
 - 탭 구분 `read`는 `IFS=$'\t'`를 쓰고, 탭이 IFS 공백 문자라 **빈 첫 칸이 사라진다**는 점을 기억합니다(빈 값이 올 수 있는 칸을 뒤에 둡니다).
 
 ### 3. Fail-closed · 비밀값
@@ -30,7 +48,7 @@ macOS 기본 `/bin/bash`는 3.2입니다. 모든 `.sh`는 `/bin/bash -n`을 통�
 - 시크릿과 함께 도는 명령(`VERIFY_CMD`·`START_CMD`·`BUILD_CMD`·`LIVE_TEST_CMD`)은 `harness.conf` 값만 읽게 둡니다(환경변수 덮어쓰기 금지).
 
 ### 4. 설치·업데이트를 망가뜨리지 않기
-- 사용자 프로젝트에 복사되면 안 되는 키트 메타 파일을 새로 만들면 `install.sh`의 `EXCL_TOP`에 추가합니다(현재: `README.md CHANGELOG.md LICENSE CONTRIBUTING.md install.sh .gitignore packs tests .github .git`).
+- 사용자 프로젝트에 복사되면 안 되는 키트 메타 파일을 새로 만들면 `install.sh`의 `EXCL_TOP`에 추가합니다(현재: `README.md CHANGELOG.md LICENSE CONTRIBUTING.md install.sh .gitignore packs tests examples .github .git`). 키트 폴더 안 실행 산출물은 `RUNTIME_EX`에 둡니다.
 - 키트 파일을 없애면 `install.sh`의 `REMOVED_FILES`에 경로를 넣어 `--update`가 정리하게 합니다.
 - `--update`가 덮어쓰는 "키트 소유 파일"(`install.sh`의 `kit_owned`)은 사용자가 고치지 않는다고 약속한 파일뿐입니다. 사용자가 고치는 파일(`AGENTS.md`, `harness.conf`, `models.env`, `NEXT.md`, `smoke.d/`)을 여기에 넣지 않습니다.
 
@@ -56,8 +74,13 @@ macOS 기본 `/bin/bash`는 3.2입니다. 모든 `.sh`는 `/bin/bash -n`을 통�
 - `tests/smoke-kit.sh`의 `t_install_stacks`에 사례를 추가합니다.
 
 ## PR 체크리스트
-- [ ] `/bin/bash tests/smoke-kit.sh` 통과 (새 동작에는 테스트 추가)
+- [ ] `/bin/bash tests/smoke-kit.sh` 통과 (새 동작에는 테스트 추가). GNU 도구를 쓰는 곳을 바꿨다면 `tests/linux.sh`도
 - [ ] 상시 로드 문서 111줄 / 10,785바이트 이하
 - [ ] 문서·주석은 한국어, 코드 식별자는 영어. 사용법이 바뀌면 README와 스크립트 상단 주석을 함께 고친다
 - [ ] `CHANGELOG.md`의 맨 위 항목에 한 줄 추가 (호환성이 깨지면 "업데이트" 방법과 함께)
 - [ ] 개인 경로·사내 서비스 주소·실제 키·특정 모델 ID를 기본값으로 넣지 않는다(모델은 `<provider>/default`)
+
+## 릴리스 (메인테이너)
+1. `CHANGELOG.md` 맨 위 항목을 `## vX.Y.Z — YYYY-MM-DD · 요약`으로 확정하고, README 첫머리 버전 표기를 맞춘다.
+2. `/bin/bash tests/smoke-kit.sh`와 `tests/linux.sh`를 통과시킨 뒤 커밋·푸시하고 CI(ubuntu·macOS) 통과를 확인한다.
+3. 태그를 단다: `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`.

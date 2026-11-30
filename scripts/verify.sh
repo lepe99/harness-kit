@@ -4,7 +4,7 @@
 #   - harness.conf의 VERIFY_CMD가 있으면 그 명령을 실행하고 증거를 남긴다(인자는 VERIFY_CMD 뒤에 그대로 붙인다)
 #   - VERIFY_CMD가 비어 있고 START_CMD가 있으면 scripts/smoke.sh 로 넘긴다(웹 서버 스모크, 인자도 그대로)
 #   - 둘 다 비어 있으면 안내 후 exit 2 (검증 미설정 — 이 단계는 생략한다)
-# 결과: .harness/verify/<시각>-<PID>/ — run.log(명령 출력 전체) + summary.md + $VERIFY_OUT에 쓴 증거 파일.
+# 결과: .harness/verify/<시각>-<PID>/ — run.log(명령 출력 전체) + summary.md + ${VERIFY_OUT}에 쓴 증거 파일.
 #       .harness/verify/latest 는 직전 실행을 가리킨다. 실패·중단으로 끝나도 summary.md와 latest는 갱신된다.
 # 보안: VERIFY_CMD는 harness.conf 값만 쓴다(환경변수로 덮어쓸 수 없다). 시크릿을 주입하지 않는다 —
 #       자격증명이 필요한 검증은 사람이 scripts/run-local.sh 로 실행하거나 scripts/test.sh --live 를 쓴다.

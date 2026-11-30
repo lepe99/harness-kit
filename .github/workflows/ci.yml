@@ -17,7 +17,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # macOS 러너는 Homebrew bash 5가 PATH 앞에 있다. 키트 스크립트(#!/usr/bin/env bash)가
       # macOS 기본 /bin/bash 3.2로 돌도록 bash → /bin/bash 링크 폴더를 PATH 맨 앞에 둔다.

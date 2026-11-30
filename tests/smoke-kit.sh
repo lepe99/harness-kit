@@ -102,6 +102,10 @@ t_meta() {
   local pat="(^|[^[:alnum:]_])G""MS|ss""afy|gemini-4-n""eon|gemini-3\\.8|harness-kit-[a-z0-9-]+\\.md|하네스""백업|RETRO""SPECTIVE|/Us""ers/"
   out=$(grep -rniE "$pat" "$KIT" --exclude-dir=.git --exclude-dir=tests 2>/dev/null || true)
   eq "개인·사내 흔적 0건" "$out" ""
+
+  # Bash 3.2(UTF-8 로캘)는 $변수 바로 뒤의 한글·기호를 변수 이름의 일부로 읽어 unbound variable로 끝난다 → ${변수}로 쓴다
+  out=$(grep -nE '\$[A-Za-z_][A-Za-z0-9_]*[가-힣·→—…]' "$KIT"/install.sh "$KIT"/.githooks/pre-commit "$KIT"/scripts/*.sh "$KIT"/scripts/orch.d/*.sh "$KIT"/scripts/smoke.d/*.sh 2>/dev/null || true)
+  eq "\$변수 바로 뒤에 한글·기호 없음(\${변수}로 쓴다)" "$out" ""
 }
 
 t_install_empty() {

@@ -1,7 +1,7 @@
 # harness-kit
 
 > **Claude Code · Codex · Gemini CLI로 실제 프로젝트를 개발할 때 쓰는 경량 운영 하네스**  
-> 버전 **v4.1** · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [MIT](./LICENSE)
+> 버전 **v4.1.1** (2026-11-30) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [MIT](./LICENSE)
 
 별도 서버나 프레임워크 없이, **짧은 규칙 파일(111줄)과 쉘 스크립트**를 프로젝트에 복사해 바로 씁니다.
 

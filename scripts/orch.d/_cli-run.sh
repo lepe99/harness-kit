@@ -14,7 +14,7 @@ t0=$(date +%s)
 echo "실행: $1 (cwd=$cwd, $how)"
 rm -f "$tmp"
 cd "$cwd" || { echo "작업 디렉터리로 이동 실패"; exit 1; }
-if [[ $how == lastmsg ]]; then "$@" <"$pf"; rc=$?           # CLI가 $tmp에 최종 메시지를 쓴다. 진행 출력은 이 로그로
+if [[ $how == lastmsg ]]; then "$@" <"$pf"; rc=$?           # CLI가 ${tmp}에 최종 메시지를 쓴다. 진행 출력은 이 로그로
 else "$@" <"$pf" >"$tmp"; rc=$?; fi
 sec=$(( $(date +%s) - t0 ))
 VERDICT_RE='^[[:space:]>*_-]*판정[[:space:]*_]*:'   # review-status.sh와 같은 판정 줄 패턴
