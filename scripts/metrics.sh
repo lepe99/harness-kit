@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# 의사결정 레이어 관측 리포트(읽기 전용): 섀도 기록을 보고 enforce로 바꿔도 되는지 판단한다.
+#   scripts/metrics.sh [--model <버전 ID>]   기본은 가장 최근에 답한 모델 버전
+# 입력: .harness/metrics/decisions.jsonl(gate-commit.sh·review-status.sh) + reviews.jsonl(review-status.sh --done). 리뷰 ID로 연결한다.
+# 출력: ① 호출 현황(폴백 사유·지연·토큰) ② 규칙과 Jev 판단 차이 ③ 하향 안전성(하향 제안 커밋의 BLOCKER·MAJOR)
+#       ④ 승격 효과 ⑤ 질문별 애매(unsure) 비율. 리뷰어 쪽 절감 토큰은 추정하지 않는다(건수만).
+# jq가 필요하다. 기록이 없으면 안내만 하고 정상 종료한다.
+set -uo pipefail
+source "$(dirname "$0")/lib.sh"
+
+WANT=""
+case ${1:-} in
+  "") ;;
+  --model) WANT=${2:-}; [[ -n $WANT ]] || die "--model <버전 ID>" ;;
+  *) sed -n '2,3p' "$0" >&2; exit 2 ;;
+esac
+command -v jq >/dev/null || die "jq 없음 — metrics.sh는 jq가 필요하다"
+DEC="$HARNESS/metrics/decisions.jsonl"; REV="$HARNESS/metrics/reviews.jsonl"
+[[ -s $DEC ]] || { echo "기록 없음: .harness/metrics/decisions.jsonl — dispatch.sh review(의사결정 레이어 켬)가 기록을 남긴다"; exit 0; }
+
+lines() { [[ -f $1 ]] && jq -cR 'fromjson? | select(type == "object")' "$1" 2>/dev/null; return 0; }
+jq -rn --slurpfile d <(lines "$DEC") --slurpfile r <(lines "$REV") \
+   --slurpfile q <(cat "$ROOT/scripts/gate-questions.json" 2>/dev/null || echo '{"questions":[]}') --arg want "$WANT" '
+  def pct(a; b): if b == 0 then "-" else "\((a * 1000 / b | floor) / 10)%" end;
+  def pick(xs; p): if (xs | length) == 0 then "-"   # nearest-rank 백분위
+    else (xs | sort | .[([((length * p) | -(-. | floor)) - 1, 0] | max)] | tostring) + "ms" end;
+  ($d | map(select((.kind // "commit_review_routing") == "commit_review_routing"))) as $rows
+  | ($rows | map(select(.provider != null and .provider != "none"))) as $ext
+  | ($ext | map(select(.model != null)) | sort_by(.ts)) as $withm
+  | ($withm | map(.model) | reduce .[] as $m ([]; if index([$m]) then . else . + [$m] end)) as $models
+  | (if $want != "" then $want elif ($withm | length) > 0 then $withm[-1].model else null end) as $cur
+  | (reduce $r[] as $x ({}; . + {($x.id): $x})) as $rev
+  | ($ext | map(select(.model == $cur and .fallback == false))) as $c
+  | (reduce $c[] as $x ({}; if $x.id != null then . + {($x.id): $x} else . end) | [.[]]) as $byid
+  | [ "의사결정 레이어 리포트 (모델: \($cur // "없음"))",
+      (if ($models | length) > 1 then
+         ($withm | map(select(.model == $models[-1]))[0].ts | todate[0:10]) as $since
+         | "!! 모델 버전 변경 감지: \($models | join(" → ")) (\($since)부터 \($models[-1])) — enforce 판단은 현재 버전 데이터로"
+       else empty end),
+      "",
+      "1. 호출 현황 (외부 판단을 시도한 기록 \($ext | length)건, 규칙만 \(($rows | length) - ($ext | length))건)",
+      "   mode: " + ([$ext | group_by(.mode)[] | "\(.[0].mode)=\(length)"] | join(" ")),
+      "   폴백: \($ext | map(select(.fallback == true)) | length)건 (\(pct($ext | map(select(.fallback == true)) | length; $ext | length)))"
+        + (if ($ext | map(select(.fallback == true)) | length) > 0 then
+             " — " + ([$ext | map(select(.fallback == true)) | group_by(.reason)[] | "\(.[0].reason)=\(length)"] | join(" "))
+           else "" end),
+      "   지연: p50 \(pick($ext | map(select(.fallback == false) | .latency_ms // empty); 0.5)) / p95 \(pick($ext | map(select(.fallback == false) | .latency_ms // empty); 0.95))",
+      "   입력 토큰 누적: \([$ext[] | .usage.input_tokens? // 0] | add // 0)",
+      "",
+      "2. 규칙과 Jev 판단 차이 (\($cur // "-"), 성공 \($c | length)건)",
+      "   불일치 \($c | map(select(.disagree == true)) | length)건: 상향 \($c | map(select(.tier_direction == "up")) | length) / 하향 \($c | map(select(.tier_direction == "down")) | length) / 스모크 생략 \($c | map(select(.smoke_skip == true)) | length)",
+      "",
+      ( ($byid | map(select(.tier_direction == "down"))) as $down
+        | ($down | map(select($rev[.id] != null))) as $dr
+        | ($dr | map(select(($rev[.id].blocker_n + $rev[.id].major_n) > 0))) as $miss
+        | "3. 하향 안전성: 하향 제안 \($down | length)건 중 리뷰 완료 \($dr | length)건, BLOCKER·MAJOR 발생 \($miss | length)건"
+          + (if ($miss | length) > 0 then " — " + ($miss | map(.id) | join(", ")) else "" end) ),
+      ( ($byid | map(select($rev[.id] != null))) as $all
+        | ($all | map(select(.tier_direction == "up"))) as $up
+        | def hit: map(select(($rev[.id].blocker_n + $rev[.id].major_n) > 0)) | length;
+        "4. 승격 효과: 상향 제안 커밋의 BLOCKER·MAJOR 비율 \(pct($up | hit; $up | length)) (\($up | length)건) / 리뷰 완료 전체 \(pct($all | hit; $all | length)) (\($all | length)건)" ),
+      "",
+      "5. 질문별 애매(unsure) 비율 — 높으면 질문을 쪼갤 후보",
+      ( $q[0].questions[] | . as $qq
+        | ($c | map(.signals[$qq.id]?)) as $ps
+        | ($ps | map(select(. == null or (. > ($qq.false_max // 0.3) and . < ($qq.true_min // 0.7)))) | length) as $u
+        | "   \($qq.id): \(pct($u; $ps | length)) (\($u)/\($ps | length))" ),
+      "",
+      "참고: 리뷰어 쪽 절감 토큰은 추정하지 않는다(하향·생략 건수만). enforce 전환 기준은 README \"의사결정 레이어\"."
+    ] | .[]'

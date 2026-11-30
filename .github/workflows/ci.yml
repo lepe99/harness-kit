@@ -1,0 +1,40 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-kit:
+    name: smoke-kit (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # macOS 러너는 Homebrew bash 5가 PATH 앞에 있다. 키트 스크립트(#!/usr/bin/env bash)가
+      # macOS 기본 /bin/bash 3.2로 돌도록 bash → /bin/bash 링크 폴더를 PATH 맨 앞에 둔다.
+      - name: Force macOS system bash 3.2
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p "$RUNNER_TEMP/bash32"
+          ln -sf /bin/bash "$RUNNER_TEMP/bash32/bash"
+          echo "$RUNNER_TEMP/bash32" >> "$GITHUB_PATH"
+
+      - name: Show tool versions
+        run: |
+          command -v bash
+          bash --version | head -1
+          /bin/bash --version | head -1
+          git --version
+          rsync --version | head -1 || true
+
+      - name: Kit smoke test
+        run: /bin/bash tests/smoke-kit.sh

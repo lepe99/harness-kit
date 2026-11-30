@@ -1,0 +1,228 @@
+# CHANGELOG
+
+harness-kit의 변경 이력. 최신이 위. 현재 사용법은 [`README.md`](./README.md)에 있다.
+이 파일은 키트 안내문이라 프로젝트에 복사하지 않는다(`install.sh`의 제외 목록).
+
+## v4.1.1 (미출시) — 온보딩
+처음 쓰는 사람이 설치·초기 세팅·첫 실행까지 막힘없이 가도록 했다. 상시 로드 문서는 그대로다(111줄 / 10,781바이트).
+
+**추가**
+- `scripts/doctor.sh`: 설치·세팅 상태를 한 화면에 보여 준다(읽기 전용, 값 출력 없음, jq·외부 CLI 없이 동작).
+  - 보는 항목: `AGENTS.md` 빈칸·크기, `harness.conf`·`stacks.conf` 명령, pre-commit 훅, 교차 리뷰 CLI 설치와 교차 벤더 여부, 의사결정 레이어 설정
+  - 시크릿은 `env-check.sh`를 불러 요약한다. env-check에 FAIL이 있으면 exit 1이다.
+  - 슬롯의 CLI가 없으면, 설치된 다른 벤더 CLI로 바꾸는 `models.local.env` 예시를 출력한다.
+- `install.sh`
+  - 설치 끝에 `doctor.sh --cli`로 교차 리뷰 CLI를 점검한다.
+  - Rust(`Cargo.toml`)를 감지한다.
+  - 모노레포는 `.harness/stacks.conf` 내용을 만들어 보여 준다. 대화형으로 확인하거나 `--write-stacks`를 주면 파일을 만들고 `harness.conf`에 `stack-run.sh`를 연결한다(스택별 JUnit 경로 포함).
+  - `--non-interactive`는 지금처럼 안내만 한다.
+- `examples/`(프로젝트로 복사하지 않음): `single-app`·`monorepo`의 채운 `AGENTS.md`·`harness.conf`·`stacks.conf`.
+- README 설치 절
+  - 키트를 `~/.cache/harness-kit`에 받아 두는 설치·업데이트 공용 명령을 넣었다. 프로젝트 안에 키트 폴더가 남지 않고, 기존 파일과 합칠 때 양식 경로가 그대로 남는다.
+  - 에이전트에게 붙여 넣는 초기 세팅 프롬프트를 넣었다(확인되는 것만 채우고 나머지는 질문 목록으로).
+
+**버그 수정**
+- `stack-run.sh`: 등록된 스택이 없을 때 안내 대신 Bash 3.2에서 `unbound variable`로 끝나던 문제(`$CF에` → `${CF}에`).
+
+**키트 저장소**
+- `tests/smoke-kit.sh`: `t_examples`(예시 150줄·문법·형식), `t_doctor`(FAIL 판정·값 비노출·CLI 없음 안내·jq 없는 PATH), Rust·`--write-stacks`·examples 미복사.
+
+## v4.1 (미출시) — 의사결정 레이어 네이티브 코어 · 레닥션 · 섀도 검증
+Jev(TypeSafe System One)를 실제 API 규격으로 연결하고, 판단을 섀도로 기록해 검증한 뒤 켜는 구조를 만들었다.
+`DECIDER_PROVIDER="none"`(기본)에서는 v4와 동작이 같다. 상시 로드 문서는 그대로다(111줄 / 10,781바이트).
+
+**추가**
+- `scripts/decide.sh`
+  - System One 규격으로 요청을 보낸다: `questions`는 ID 키 객체, `choice`·`noul`·`score`.
+  - 응답은 엄격하게 파싱하고 질문별 확률 임계값으로 판정한다.
+    - `noul`: 비대칭 `true_min`·`false_max`
+    - `choice`·`score`: `min_top_p`
+  - 출력에 `model`(실제 응답 버전)·`meta`·`usage`·`latency_ms`가 붙는다.
+  - 오류 사유를 코드로 남긴다(`timeout`·`rate_limited`·`http_400` 등, 400·422는 `detail` 표시).
+- **전송 전 레닥션**
+  - 대상: 시크릿 파일 값, `DECIDER_API_KEY`, `REDACT_RE`(lib.sh, pre-commit의 `SECRET_RE`와 분리).
+  - 파싱된 문자열 단위로 치환한 뒤, 값이 남지 않았는지 다시 검사한다. 실패하면 전송하지 않는다. jq 1.5 호환.
+- `scripts/decide.sh --probe [--record <폴더>]`: 실제 엔드포인트를 실측하고, 정제한 응답을 픽스처로 저장한다.
+- `scripts/gate-questions.json`: `gate-commit.sh`가 묻는 판단 질문 6개·기준·임계값.
+  - 오류 처리는 예외 처리·입력 검증 두 질문으로 나눴다. 한 질문에 "또는"으로 묶었을 때 애매 비율이 가장 높았고(18.9%), UI 좌표 계산 같은 수치 비교까지 오류 처리로 잡았다.
+- `scripts/gate-commit.sh`
+  - 진리표(`apply_signals`, `--table`로 단독 계산)를 추가했다.
+  - `DECIDER_MODE="shadow|escalate|enforce"`를 추가했다.
+    - `shadow`(기본): 기록만 한다.
+    - `escalate`: 리뷰 강도 상향·계약만 반영한다.
+    - `enforce`: 하향·스모크 생략까지 반영한다.
+  - 테스트·CI가 아닌 코드 변경이 없으면 외부에 묻지 않는다. 발췌에서도 테스트·CI 파일은 빼고 경로만 알린다.
+    - 공개 저장소 커밋 12개로 실측한 결과, 테스트 코드의 동시성 코드가 "공유 상태" 오탐을 일으켰다(테스트만 바꾼 커밋이 `high`로 승격).
+- 규칙: 테스트·CI 파일만 바뀐 커밋(privileged 제외)은 스모크를 생략한다. 리뷰 강도는 크기 규칙 그대로다.
+- `decisions.jsonl` 기록 확장: `kind`·`id`(리뷰 ID)·`range_sha`·`model`·`signals`·`rule`/`candidate`/`final`·`tier_direction`·`smoke_skip`·`latency_ms`·`usage`.
+- `scripts/review-status.sh --done`: 판정·지적 개수를 `.harness/metrics/reviews.jsonl`에 남긴다.
+- `scripts/metrics.sh`: 섀도 리포트. 모델 버전별로 구분하고 버전 변경을 경고한다. 보여주는 항목은 다음과 같다.
+  - 폴백 사유, 지연 p50/p95
+  - 규칙과 Jev 판단 차이
+  - 하향 안전성, 승격 효과
+  - 질문별 애매 비율
+
+**버그 수정 (v4.0부터 있던 것 포함)**
+- `gate-commit.sh`: diff가 64KB를 넘으면 파이프 뒤쪽(`grep -q`·`head`)이 먼저 끝나면서 앞쪽이 SIGPIPE로 죽는 문제를 고쳤다.
+  - **v4.0부터:** `pipefail` 아래에서 주석 판정이 뒤집혀, 큰 코드 커밋이 "주석·빈 줄만 변경 → `low`"로 분류됐다.
+  - **v4.1:** 발췌 자르기에서 `exit 141`로 중단됐다.
+  - 입력은 here-string, 자르기는 끝까지 읽는 awk로 바꿨다.
+- `decide.sh`: 레닥션 사후 검사도 같은 구조였다. 검사 대상이 64KB를 넘고 앞부분에서 시크릿이 발견되면, 검사가 통과해 전송될 수 있었다. 이제 파일에 쓴 뒤 검사한다.
+
+**동작 변경**
+- `gate-commit.sh` 규칙:
+  - `docs/` 아래 이미지·PDF는 문서로 본다.
+  - 발췌가 비면(lockfile만 등) 외부에 묻지 않는다.
+  - 테스트 경로에 `e2e`·`loadtest`·`perf-test` 폴더를 더하고 `GATE_TEST_RE`로 바꿀 수 있게 했다.
+- `gate-commit.sh`: 외부 판단 뒤에도 하한을 다시 적용한다.
+  - 이전에는 계약 파일 변경이 외부 판단으로 `low`까지 내려갈 수 있었다(버그 수정).
+  - 외부 질문은 "리뷰 강도는?" 같은 결정 질문에서 관찰 가능한 판단 질문으로 바뀌었다.
+- `dispatch.sh`
+  - 의사결정 레이어가 켜져 있으면 `--auto`가 아닌 review도 판단을 기록만 한다.
+  - `DRY_RUN=1`이면 외부 호출·기록을 하지 않는다(`--auto` 미리보기는 규칙만).
+  - 중복 ID 검사를 자동 라우팅 전으로 옮겼다.
+  - `.pending`에 5번째 컬럼(범위 SHA)을 추가했다. 4컬럼 파일도 그대로 읽는다.
+- `decide.sh`: `none`에서는 jq가 없어도 동작한다. `review-status.sh`의 보조 판정은 `enforce`에서만 화면에 보이고, shadow에서는 기록만 한다.
+- `.harness/models.env`(신규 프로젝트 기본값): `DECIDER_MODE="shadow"`, 직접 API URL 안내.
+
+**키트 저장소**
+- `tests/smoke-kit.sh`
+  - `t_decider_off`(항상 실행): curl 호출 0회, jq 없이 동작, 키 없음 폴백, 테스트·CI만 변경 시 스모크 생략, 약 240KB 대형 diff, docs 이미지·loadtest·`GATE_TEST_RE`, 진리표 14행.
+  - `t_decider_jev`(python3·jq 필요): mock 서버로 요청 규격·레닥션·판정·섀도/enforce·DRY_RUN·리뷰 ID 연결·장애·`--probe`를 검사한다.
+- `tests/decider-mock.py`, `tests/fixtures/decider/`
+  - 픽스처는 TypeSafe 직접 API 실측 응답이다(`jev-1.14.0`, 2026-11-30, `--probe --record`). mock은 이 응답을 틀로 쓴다.
+- `install.sh`: 키트 폴더의 실행 산출물·개인 파일을 프로젝트로 복사하지 않는다.
+  - 대상: `.env*`(`.env.example` 제외), `.harness/models.local.env`, `.harness/metrics/`, 리뷰 결과, `*.bak` 등 키트 `.gitignore`와 같은 목록
+  - 이전에는 키트 폴더에서 스크립트를 실행한 뒤 로컬 클론으로 설치하면 이 파일들이 복사됐다(버그 수정).
+
+## Unreleased — 공개 릴리스 준비
+공개 저장소에서 누구나 바로 쓰도록 설치·기본값·문서를 정리했다. 상시 로드 문서는 그대로(111줄 / 10,781바이트).
+
+**추가**
+- `install.sh`: 원커맨드 설치기. `--pack ui|infra|cli`, `--update`(키트 소유 파일만 갱신, `.bak` 백업, 제거된 파일 정리), `--non-interactive`, `--dry-run`. 스택 자동 감지(Gradle·Maven·Node·Python·Go·Terraform, 모노레포는 안내만), `.gitignore` 멱등 병합, 기존 Git 훅(`core.hooksPath`·`.git/hooks/`) 보호, 저장소 밖 시크릿 파일은 확인 후에만 생성.
+- 슬롯의 모델 자리에 `default`를 쓰면 각 CLI의 기본(구독) 모델을 쓴다(`--model`/`-m` 생략, paseo는 `--provider <provider>`).
+
+**바뀐 기본값 (기존 프로젝트의 `harness.conf`·`models.env`는 바뀌지 않는다)**
+- `harness.conf`: 모든 명령을 비운 중립 템플릿. 스택별 예시는 주석으로.
+- `models.env`: `ORCH_BACKEND="cli"`, 역할 슬롯 `codex/default`·`claude/default`. `paseo`는 선택(README "고급 옵션").
+- `.env.example`: 특정 서비스 항목을 빼고 주석 예시만 둔다.
+- `DECIDER_PROVIDER`: `none | jev | custom`. 그 밖의 값은 경고 후 `none`으로 폴백.
+
+**동작 변경**
+- `check.sh`: `TEST_CMD`가 비어 있으면 실패하지 않고 "미설정"으로 표시한다(`test.sh` 단독 실행은 여전히 실패). `test.sh`의 `./mvnw` 자동 폴백 제거.
+- `probe.sh`: `PROBE_BASE_URL`·`KEY_NAME`·모델명을 반드시 받는다(기본 엔드포인트 없음).
+- `orch.d/_cli-run.sh`: CLI가 0으로 끝나도 응답에 `판정:` 줄이 없으면 결과로 저장하지 않는다(실제 리허설에서 사용량 한도 메시지가 결과로 저장될 수 있음을 확인). `review-status.sh`는 에이전트가 끝났는데 판정 줄이 없는 결과를 `!!`로 표시한다(이전에는 "작성 중"으로 보였다).
+- `env-check.sh`: 필수 시크릿이 없으면 "시크릿 파일 없음" 경고를 내지 않는다.
+- `decide.sh`: 객체(`{"value": …, "probability": …}`)·배열 형태의 답을 받는다. 형식이 맞지 않은 답은 default를 쓰고 `reason`에 개수를 남긴다. enum 검사가 부분 문자열(`"lo"` → `"low"`)을 통과시키던 문제를 고쳤다.
+- README를 30초 요약 → 설치 → Level 1~3 Quickstart → 핵심 4명령 → 참고 → 고급 옵션 순으로 재구성했다.
+
+**키트 저장소**
+- `tests/smoke-kit.sh`: 0의존 통합 테스트. 문법·실행 권한·상시 문서 크기·흔적 검사, `install.sh` 전 시나리오(dry-run·멱등성·스택 감지·팩·`--update`·훅 보호·저장소 밖 쓰기 금지), `check.sh`·`verify.sh`·`smoke.sh`·`stack-run.sh`·`pre-commit`·`review-status.sh`·`orch.d/cli.sh`(더미 CLI).
+- CI(`.github/workflows/ci.yml`): `ubuntu-latest`·`macos-latest`에서 테스트. macOS는 키트 전체를 기본 Bash 3.2로 실행한다.
+- `CONTRIBUTING.md`(크기 가드·Bash 3.2·어댑터·팩 추가 규약), 키트용 `.gitignore`.
+
+## v4 — 2026-11-29
+코어(단독 메인 세션·0토큰 결정론적 게이트·교정 승격 루프·시크릿 외부 격리)는 그대로 두고, 웹 밖의 프로젝트를 다루는 장치를 **선택 팩·스크립트로만** 더했다. 키트 상시 로드 문서는 111줄 / 10,781바이트(v3 10,785바이트 이하). 명세를 두 차례 외부 검토한 뒤 구현했다.
+
+**호환성이 깨지는 변경** (업그레이드 절차는 README "v3 → v4 업그레이드")
+- `scripts/neon.sh` 삭제, `dispatch.sh`의 `NEON_PROVIDER`·`NEON_THINKING`·`NEON_INLINE_MAX` 폴백 제거 → `dispatch.sh`·`DISPATCH_THINKING`·`DISPATCH_INLINE_MAX`
+- `START_CMD`·`BUILD_CMD`·`LIVE_TEST_CMD`(+ 새 `VERIFY_CMD`)는 환경변수로 덮어쓸 수 없다(`lib.sh`가 지운 뒤 `harness.conf` 값만 읽는다). 샌드박스 밖·시크릿 주입 경로에서 도는 명령이라 `START_CMD='...' scripts/smoke.sh` 같은 임의 명령 실행을 막는다. 빌드 생략은 `smoke.sh --no-build`
+- 오케스트레이터 계약: `orch_run`에 8번째 인자 `<out_file>` 추가(직접 만든 어댑터는 무시해도 된다)
+
+**추가**
+- `scripts/verify.sh`: 범용 런타임 검증 입구. `VERIFY_CMD`가 있으면 실행하고 `.harness/verify/<시각>-<PID>/`(run.log·`$VERIFY_OUT` 증거·summary.md)와 `latest` 링크를 실패·중단 때도 남긴다. 없고 `START_CMD`가 있으면 `smoke.sh`로 넘기고, 둘 다 없으면 "미설정"(exit 2). 시크릿을 주입하지 않는다
+- `scripts/stack-run.sh` + `.harness/stacks.conf`: 모노레포에서 변경된 스택만 lint·arch·test. 애매하면 전체 실행(클린 트리·스택 밖 비문서 변경·커밋 없음·`--all`), 문서만 바뀌면 스킵. `--no-renames`, `TEST_REPORTS` 산출물 제외, 앞의 두 `|`만 구분자, 없는 디렉터리·추가 인자는 실패
+- `check.sh`·`test.sh`: 실행한 스택이 없으면 `[LINT] PASS (스킵)`·`[TEST] PASS (스킵)`
+- 오케스트레이터 디스패처: `scripts/orch.sh`가 `ORCH_BACKEND`(models.env, 기본 `paseo`)를 직접 읽어 `scripts/orch.d/<이름>.sh`를 source(이름 검증, 없으면 실패)
+  - `orch.d/paseo.sh`: v3 `orch.sh` 구현 이동
+  - `orch.d/cli.sh` + `_cli-run.sh`: 외부 오케스트레이터 없이 `claude -p`·`codex exec`·`gemini -p`(실험적)를 읽기 전용으로 백그라운드 실행. 최종 응답을 `<ID>.md.tmp` → 정상 종료 + 내용 있음일 때만 `<ID>.md`로 원자적 이동. 표준 입출력 분리(`dispatch.sh` 즉시 반환), 실행기 PID 기준 상태(종료 = 이동 완료), 프로세스 그룹 종료, PID 재사용 검사, 프로바이더·모드 화이트리스트를 `orch_run`에서 재검사, 리뷰어에게 git 조회 명령만 허용
+- `packs/` 선택 팩(기본 설치에서 제외, 필요한 것만 복사)
+  - `ui`: `docs/design-system.md`(토큰·프리미티브·안티-슬롭 금지 목록·ESLint 예시), `scripts/smoke.d/10-ui-visual.sh`(데스크톱·모바일 스크린샷, 콘솔 오류·5xx 0건 단언, 드라이버 없으면 실패), `.harness/templates/ui-review.md`
+  - `infra`: `docs/design-infra.md`(1차 경계 = 읽기 전용 자격증명, 검사 vs 적용), `.claude/settings.infra.example.json`(보조 deny), `harness.conf.infra.example`(`terraform plan -lock=false`, IaC `GATE_PRIV_RE`)
+  - `cli`: `scripts/verify-cli.sh`(임시 디렉터리 사례 실행·종료 코드·스냅샷), `harness.conf.cli.example`(속성 기반 테스트 예시)
+
+**변경**
+- `HARNESS.md` 6절: `(웹 서버가 있으면) scripts/smoke.sh` → `scripts/verify.sh`(설정돼 있으면)
+- `pr.md`: 런타임 검증 아티팩트에 `.harness/verify/latest/summary.md` 병기
+- `harness.conf`: `VERIFY_CMD` 슬롯, 파일 값만 쓰는 키 목록·모노레포 예시 주석
+- `models.env`: `ORCH_BACKEND` 슬롯
+- `test.sh`: 리포트·오류 패턴이 없을 때 로그 끝부분을 보여 준다(원인 메시지가 사라지지 않게). `[stack:<디렉터리>] FAIL` 줄을 오류로 인식
+- README: 설치(`--exclude packs`, 팩 설치, `.gitignore`에 `.harness/verify/`), v3 → v4 업그레이드, 런타임 검증, 멀티 스택, 도메인 팩, 오케스트레이터 어댑터, 샌드박스 `excludedCommands`에 `verify.sh`와 `harness.conf` 변경 경고
+
+**버그 수정 (v4 1단계 검수 + 같은 원인 1건)**
+- `orch.d/cli.sh`: `orch_state`가 `set -e` 호출자에서 ended·gone 반환 시 죽던 문제, 실행기가 곧바로 끝났을 때 `ps` 파이프가 `pipefail`에 걸리던 문제
+- `orch.d/cli.sh`: `orch_stop`이 생존 확인 직후 프로세스가 끝나면 `kill` 실패로 죽던 문제 — `review-status.sh --drop`(set -e, 직접 호출)이 중간에 멈춰 worktree·`.pending` 정리가 남을 수 있었다
+- `stack-run.sh`: `TEST_REPORTS` 패턴이 파일시스템 glob으로 먼저 확장돼, 삭제된 리포트를 "스택 밖 변경"으로 보고 전체 실행하던 문제(`set -f`)
+- `dispatch.sh`: agent ID 7자 축약을 paseo UUID에만 적용(`cli:<ID>:<PID>`는 그대로)
+
+**명세와 다르게 구현한 것**
+- `cli` 어댑터의 claude 기본 모드를 `plan` 대신 `dontAsk`로 했다. `plan`은 계획 작성용이라 `-p`의 최종 응답이 리뷰 본문이 아닐 수 있고, `dontAsk`는 미리 허용한 도구(Read·Grep·Glob·git diff/log/show) 외에는 묻지 않고 거부해 읽기 전용이 된다. `MODE_claude=plan`으로 바꿀 수 있다
+- 환경변수 차단(`unset`)을 `verify.sh`·`smoke.sh`뿐 아니라 `lib.sh`에서도 한다(모든 스크립트에 같은 규칙. `LIVE_TEST_CMD` 포함)
+
+## v3.1 — 2026-11-29
+v3 검수에서 나온 보완 3건과, 검수 중 발견한 비ASCII 파일명 문제를 고쳤다.
+
+**보안 수정**
+- `.githooks/pre-commit`: 한글 등 비ASCII 파일명이면 비밀 검사(키 형태 문자열·시크릿 파일 실제 값)가 건너뛰어지던 문제(v2부터). git이 경로를 `"\354…"`로 인용해 파일별 diff가 비어 있었다. `core.quotePath=false`로 읽고, 그래도 인용되는 이름(따옴표·역슬래시·탭·줄바꿈 포함)은 검사할 수 없으므로 커밋을 차단한다(fail-closed)
+
+**변경**
+- `MD_ALLOW_RE` 기본값에 `.claude/`·`.agents/` 추가 — 설치 직후 첫 커밋(`.claude/agents/*.md`)과 검증 스킬(`.agents/skills/verify-<app>/SKILL.md`)의 새 `.md` 오탐 경고 제거 (`harness.conf`·`pre-commit`·README)
+- `review-status.sh`: `[PROMOTE-TO-LINT]`는 지적 항목 줄(`[BLOCKER|MAJOR|MINOR]`로 시작) 안의 것만 센다 — 리뷰 본문 설명 속 태그 오탐 제거
+
+**버그 수정**
+- `pre-commit` 새 `.md` 경고: 파일 목록을 따옴표 없이 펼치던 부분을 `paste`로 바꿔 공백·글롭 문자 파일명이 깨지지 않게
+- `gate-commit.sh`: 비ASCII 파일의 코드 변경이 "주석만 변경" 판정에서 빠져 리뷰 강도가 낮아질 수 있던 문제(`core.quotePath=false`)
+
+## v3 — 2026-11-29
+Lauren Tan의 "Poteto Pyramid"(구조 → 정적 분석 → 런타임 검증 → 문서 → 사람 리뷰 순으로 투자)를 반영해, 반복되는 실수를 문서 문장 대신 결정론적 장치로 승격하는 순환을 넣었다. v2의 단독 메인 세션·시크릿 외부 격리·0토큰 실행 래퍼·비동기 교차 모델 리뷰는 그대로다.
+
+**추가**
+- `scripts/check.sh`: `LINT_CMD` → `ARCH_CHECK_CMD` → `scripts/test.sh`를 단계별 한 줄로 실행하는 0토큰 게이트(`--lint`, `--all`, fail-fast). 비운 단계는 "미설정"으로 표시. LINT·ARCH 로그는 `.harness/check.log`
+- `harness.conf`: `LINT_CMD`·`ARCH_CHECK_CMD`(환경변수로 덮어쓰기 가능), `PRECOMMIT_LINT`·`MD_ALLOW_RE`(파일 값만 사용)
+- `.githooks/pre-commit`: 허용 패턴 밖 새 `.md` 경고(차단 안 함), `PRECOMMIT_LINT=1`이면 `check.sh --lint` 실패 시 차단. 훅 안에서는 관련 설정을 환경변수로 끌 수 없게 `unset` 후 `harness.conf`만 읽음
+- `scripts/smoke.sh`: 실행마다 `summary.md`(커밋 SHA·`clean`/`dirty`, 단계 결과 `PASS`/`FAIL`/`BUILD FAIL`/`BOOT FAIL`/`INTERRUPTED`, 시간, 시나리오 표, 증거 파일 목록)와 `.harness/smoke/latest` 링크. EXIT trap에서 만들어 실패·중단 때도 남는다. 증거 경로 `$SMOKE_OUT` 노출
+- `.harness/templates/pr.md`: 검증 아티팩트 중심 PR 본문 템플릿(PR 만들 때만 읽음)
+- `review.md` 승격 태그 `[PROMOTE-TO-LINT]`, `review-status.sh`의 `(승격 후보 N)` 집계(MINOR 포함, 원문 전체 기준)
+- `audit.md` 감사 항목 "코드베이스 가드닝"
+- `NEXT.md`: `NOCOMMENT` 보조 작업(외부는 목록만, 적용은 메인), `0.5` 검증 CLI 구축 단계(앱·API이고 시간이 있을 때), 품질 지표 2줄(수정·되돌림 커밋 수, 체감 응답 시간)
+- `README.md`: 파일 구성, 결정론적 게이트, 런타임 검증 아티팩트, 교정 승격 루프, 외부 스킬·플러그인(선별 설치·설치 금지 목록·`TokenEconomizer` 기준) 절. 변경 이력은 이 파일로 분리
+
+**변경**
+- `HARNESS.md` 5절 → "교정은 구조로 승격한다": 같은 BLOCKER·MAJOR 2회 이상이나 승격 후보가 보이면 AGENTS.md 문장보다 린트·경계 규칙(오류 메시지에 금지 이유와 대안) 또는 API·타입·구조 변경을 먼저. 기존 우회 코드는 함께 청소하거나 청소 태스크로 등록
+- 커밋 전·마무리 검증을 `scripts/test.sh` → `scripts/check.sh`로(HARNESS.md 2절·6절). PR 본문은 `pr.md` 순서
+- `NEXT.md` `LESSON` 프롬프트: "AGENTS.md 6절 한 줄 규칙 제안" → 승격 후보·반복 패턴을 린트·API 제약안과 청소 위치로 제안. 판단 항목만 AGENTS.md 후보
+- 공통 리뷰 체크리스트·등급(BLOCKER·MAJOR·MINOR)을 `AGENTS.md` 6절에서 `review.md`로 이동. `AGENTS.md` 6절은 프로젝트 고유 항목만. `audit.md`·`task.md`·`GEMINI.md`는 `review.md`의 등급 절을 참조
+- 주석 등급 분리: 문제를 숨기는 변명 주석은 MAJOR, 자명·강제력 없는 경고 주석은 MINOR
+- 보안 규칙을 `AGENTS.md` 4절 한 곳으로 통합(SSOT). 앱 기동은 `smoke.sh`, 로컬 실행은 `run-local.sh`로만 한다는 규칙은 `HARNESS.md` 1절로
+- `AGENTS.md`: 0절에 선택 경로(용어집·ADR·Feature Map) 추가, 1절 `구현 위치` 컬럼 제거와 10건 초과 시 명세 경로만 두는 가드, 2절에 금지 API·패턴 자리와 `ARCH_CHECK_CMD` 강제 문장, 5절은 테스트 기준만
+- 상시 로드 문서(`AGENTS.md` + `HARNESS.md`) 118줄 / 10,881바이트 → 111줄 / 10,785바이트 (중복 제거·부연 축약, 규칙은 유지)
+- `smoke.sh` 포트 사용 중 검사를 결과 폴더 생성 전으로
+
+**제거**
+- `HARNESS.md` 7절(비밀값) — `AGENTS.md` 4절로 통합
+
+## v2
+**추가·변경**
+- **시크릿 외부 격리**: 루트 `.env` → `../.secrets/<repo>.env`. `init-secrets.sh`(수동)·`pull-secrets.sh`(AWS SSM)·`run-local.sh`(프로세스 격리 실행) 추가. 비밀 키 판단은 양식의 빈 값(+ 기존 `# @secret`)
+- **멀티 메인 모델**: 문서 벤더 중립화(설계·구현·경량 티어), `models.env`/`models.local.env` 역할 슬롯, `dispatch.sh`(교차 벤더 자동 전환, 작은 diff 인라인·thinking 하향, 알려진 자리표시자만 검사)
+- **의사결정 레이어(옵션)**: `decide.sh`(Jev 호환, 무의존 폴백) + `gate-commit.sh`(커밋 라우터, 관측 로그)
+- **오케스트레이터 어댑터**: paseo 호출을 `scripts/orch.sh` 한 파일(함수 5개)로 모았다
+
+**제거**
+- 과제 제출 기능: `make-dist.sh`(zip)와 과제 모드. 마무리는 PR 하나다
+
+**버그 수정**
+- `review-status.sh` 에이전트 종료 상태(`error`/`closed`) 즉시 감지·보조 판정
+- `smoke.sh` 종료 시 3초 유예 후 SIGKILL·포트 점유 정리·CSRF 캐시 예시
+
+## v1
+2026-11-27 첫 하네스를 실제 프로젝트에 쓴 뒤 회고해서, **실제로 효과가 있었던 것만** 남겨 키트로 만들었다.
+
+**뺀 것**: 역할 9개 프로필, 태스크 카드·보고서, 태스크별 구현 에이전트, 별도 지휘 세션(토큰 누수의 주원인), `timebox.md`(NEXT.md로 합침), 프로젝트 고유 스크립트
+
+**고친 것**
+- 경로는 AGENTS.md 0절 한 곳에만 둔다. 운영 규칙은 `.harness/HARNESS.md`, 스택 명령은 `harness.conf`, 이력은 NEXT.md로 나눴다
+- 리뷰어는 대상 커밋의 별도 worktree에서 `auto` 모드로 돈다. agent ID로 실패·권한 대기를 바로 감지한다
+- 리뷰 결과 파싱은 줄 맨 앞의 `[등급]`만 세고, 판정과 항목이 어긋나면 `!!` 경고(fail-closed)
+- 테스트 요약은 JUnit XML에서 읽는다(Gradle·pytest·vitest 공통). 실패 목록도 XML에서 읽어 `-q` 없이도 화면이 짧다
+- 키가 curl 명령줄 인자나 `docs/` 아래 스모크 로그에 남지 않는다

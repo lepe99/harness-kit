@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(terraform *apply*)",
+      "Bash(terraform *destroy*)",
+      "Bash(tofu *apply*)",
+      "Bash(tofu *destroy*)",
+      "Bash(terragrunt *apply*)",
+      "Bash(terragrunt *destroy*)",
+      "Bash(kubectl *apply*)",
+      "Bash(kubectl *delete*)",
+      "Bash(kubectl *patch*)",
+      "Bash(kubectl *replace*)",
+      "Bash(kubectl *scale*)",
+      "Bash(kubectl *rollout*)",
+      "Bash(helm install*)",
+      "Bash(helm upgrade*)",
+      "Bash(helm uninstall*)",
+      "Bash(docker *push*)"
+    ]
+  }
+}

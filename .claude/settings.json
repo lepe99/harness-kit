@@ -1,0 +1,23 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/.env.local)",
+      "Read(**/.env.*.local)",
+      "Read(**/.env.prod*)",
+      "Read(../.secrets/**)",
+      "Read(~/.config/harness/secrets/**)",
+      "Edit(**/.env)",
+      "Edit(**/.env.local)",
+      "Edit(../.secrets/**)",
+      "Edit(~/.config/harness/secrets/**)",
+      "Edit(.githooks/**)",
+      "Edit(.claude/settings*.json)",
+      "Bash(git commit *--no-verify*)",
+      "Bash(git commit -n*)",
+      "Bash(git config core.hooksPath*)",
+      "Bash(git add -f *)",
+      "Bash(git add --force *)"
+    ]
+  }
+}

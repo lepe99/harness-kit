@@ -1,0 +1,20 @@
+# harness-kit 저장소 자체용 (install.sh 제외 목록에 있어 사용자 프로젝트로 복사되지 않는다)
+.DS_Store
+*.bak
+
+# 키트 폴더 안에서 스크립트를 돌려 봤을 때 생기는 실행 산출물
+.env
+.env.*
+!.env.example
+.harness/check.log
+.harness/test.log
+.harness/smoke/
+.harness/verify/
+.harness/metrics/
+.harness/models.local.env
+.harness/stacks.conf
+.harness/reviews/*
+!.harness/reviews/done/
+.harness/reviews/done/*
+!.harness/reviews/done/.gitkeep
+reports/

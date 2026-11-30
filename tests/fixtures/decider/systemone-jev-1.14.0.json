@@ -1,0 +1,46 @@
+{
+  "model": "jev-1.14.0",
+  "answers": {
+    "probe_choice": {
+      "type": "choice",
+      "choice": "concurrency_control",
+      "confidence": 1.0,
+      "probabilities": {
+        "concurrency_control": 1.0,
+        "formatting_only": 0.0,
+        "new_feature": 0.0
+      }
+    },
+    "probe_noul_en": {
+      "type": "noul",
+      "noul": 0.97
+    },
+    "probe_noul_ko": {
+      "type": "noul",
+      "noul": 0.99
+    },
+    "probe_score": {
+      "type": "score",
+      "score": 2.33,
+      "confidence": 0.4,
+      "legend": {
+        "0": "The change cannot affect behavior, such as a comment edit.",
+        "1": "A small local change whose effect is easy to see.",
+        "2": "A normal logic change with a few callers.",
+        "3": "A change to core logic or a boundary many callers rely on.",
+        "4": "A change that can corrupt data or break security when wrong."
+      },
+      "probabilities": {
+        "0": 0.0,
+        "1": 0.26,
+        "2": 0.18,
+        "3": 0.54,
+        "4": 0.02
+      }
+    }
+  },
+  "usage": {
+    "input_tokens": 690,
+    "output_tokens": 103
+  }
+}

@@ -1,0 +1,18 @@
+# harness.conf 예시 — 로컬 CLI·TUI·라이브러리/SDK 프로젝트 (packs/cli). 필요한 줄만 harness.conf에 옮긴다. (bash 문법)
+
+# ── 테스트: 단위 + 속성 기반 테스트(Property-Based Testing) ──
+# 입력 공간이 넓은 파서·변환기·직렬화는 예제 테스트 대신 "어떤 입력이든 성립하는 성질"(왕복 변환, 불변식)을 검사한다.
+#   Java   jqwik:       TEST_CMD="./gradlew test --console=plain"; TEST_REPORTS="build/test-results/*/TEST-*.xml"   (@Property)
+#   TS/JS  fast-check:  TEST_CMD="npx vitest run --reporter=junit --outputFile=reports/junit.xml"; TEST_REPORTS="reports/junit.xml"
+#   Python Hypothesis:  TEST_CMD="pytest -q --junitxml=reports/junit.xml"; TEST_REPORTS="reports/junit.xml"   (@given)
+TEST_CMD="pytest -q --junitxml=reports/junit.xml"
+TEST_REPORTS="reports/junit.xml"
+LINT_CMD="ruff check ."
+ARCH_CHECK_CMD="lint-imports"   # 예) cli 계층(인자 파싱·출력) → core 계층만 호출, core는 cli를 import하지 않음
+
+# ── 런타임 검증: 실제 바이너리·예제를 임시 디렉터리에서 실행해 종료 코드·출력 스냅샷 확인 (scripts/verify.sh가 부른다) ──
+VERIFY_CMD="scripts/verify-cli.sh"
+# 빌드가 필요하면 VERIFY_CMD="make build && scripts/verify-cli.sh"처럼 묶는다(BUILD_CMD는 웹 스모크 전용)
+
+# ── 웹 스모크 없음 ──
+START_CMD=""

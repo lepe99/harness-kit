@@ -1,0 +1,72 @@
+{
+  "_comment": "scripts/gate-commit.sh가 의사결정 레이어(DECIDER_PROVIDER != none)에 묻는 판단 질문. 리뷰 강도·스모크 결정은 gate-commit.sh의 진리표가 한다. 문구는 scripts/decide.sh --probe의 한국어·영어 비교 결과로 고친다. 개별 실패 사례에 맞춰 기준 문구를 늘리지 말고, 자주 애매하면(0.3~0.7) 질문을 쪼갠다. 오류 처리는 예외 처리·입력 검증 두 질문으로 나눴다(한 질문에 'or'로 묶으면 애매 비율이 높았다). 진리표는 둘 중 하나라도 yes면 오류 처리 yes로 본다.",
+  "smoke_skip_max": 0.1,
+  "questions": [
+    {
+      "id": "changes_runtime_behavior",
+      "type": "bool",
+      "question": "Does the change in `diff_excerpt` alter what the program does when it runs?",
+      "criteria": {
+        "true": "A branch, calculation, call order, configuration value, or dependency version changes.",
+        "false": "Only names, formatting, comments, log wording, or test code change."
+      },
+      "true_min": 0.7,
+      "false_max": 0.3
+    },
+    {
+      "id": "touches_auth_or_permissions",
+      "type": "bool",
+      "question": "Does `diff_excerpt` change code that handles authentication, permissions, sessions, or secrets?",
+      "criteria": {
+        "true": "Login, token checks, permission checks, or the way secrets are read changes.",
+        "false": "None of the changed lines take part in authentication, permissions, sessions, or secrets."
+      },
+      "true_min": 0.7,
+      "false_max": 0.3
+    },
+    {
+      "id": "changes_shared_state",
+      "type": "bool",
+      "question": "Does `diff_excerpt` change state shared across requests or threads, transaction boundaries, or concurrency control?",
+      "criteria": {
+        "true": "Global, cached, or singleton state, a lock, a transaction boundary, or the ordering of asynchronous work changes.",
+        "false": "Only values local to a single call change."
+      },
+      "true_min": 0.7,
+      "false_max": 0.3
+    },
+    {
+      "id": "changes_external_contract",
+      "type": "bool",
+      "question": "Does `diff_excerpt` change an API request or response format, a database schema, or a public function signature?",
+      "criteria": {
+        "true": "A field is added, removed, or renamed, a migration is added, or a public signature changes.",
+        "false": "The implementation changes but every input and output keeps the same shape."
+      },
+      "true_min": 0.7,
+      "false_max": 0.3
+    },
+    {
+      "id": "changes_exception_handling",
+      "type": "bool",
+      "question": "Does `diff_excerpt` change how errors are caught, reported, retried, or recovered from?",
+      "criteria": {
+        "true": "A try/catch, an error return or rethrow, a retry, a fallback path, or an error response changes.",
+        "false": "No changed line raises, catches, returns, retries, or reports an error."
+      },
+      "true_min": 0.7,
+      "false_max": 0.3
+    },
+    {
+      "id": "changes_input_validation",
+      "type": "bool",
+      "question": "Does `diff_excerpt` change how input from users, requests, files, or other services is checked, rejected, or sanitized?",
+      "criteria": {
+        "true": "A check that accepts or rejects external input changes, such as a required field, an allowed value, a size or format limit, or HTML sanitization.",
+        "false": "Changed lines only compute with values that were already checked, such as layout, display, or formatting arithmetic."
+      },
+      "true_min": 0.7,
+      "false_max": 0.3
+    }
+  ]
+}
