@@ -47,7 +47,10 @@ CI_PATH_RE='(^|/)\.github/|(^|/)\.gitlab-ci\.ya?ml$|(^|/)\.circleci/|(^|/)Jenkin
 # extract_errors <로그> [최대 줄=15] [커스텀 정규식]: 실패 로그에서 메인에게 보여 줄 핵심 줄(각 200자 이하)을 뽑는다.
 #   커스텀 정규식(CHECK_ERR_RE·FAIL_RE를 사용자가 지정한 경우): 예전과 같은 grep -E로 거른다(엔진이 바뀌면 \b·\. 해석이 달라진다).
 #   기본: 1순위 오류 줄 → 2순위 "파일:줄" 위치 줄 → 3순위 경고 줄 순으로 채우고, 출력은 원래 줄 순서를 지킨다.
-#     위치가 있어도 경고 줄은 3순위다. 들여쓴 줄을 뽑으면 바로 위 경로 헤더 줄(ESLint stylish의 파일 경로)도 함께 뽑는다.
+#     위치가 있어도 경고 줄은 3순위다. 경고 줄은 본문에 "error"가 있어도(예: Missing error handling) 명시적 오류 표지
+#     (Error:·error:·error[·ESLint 열의 "  error  "·FAIL 등)가 없으면 3순위다.
+#     들여쓴 줄을 뽑으면 바로 위 경로 헤더 줄(ESLint stylish의 파일 경로)도 함께 뽑는다.
+#     줄은 200바이트로 자르되 끝에 남은 불완전한 UTF-8 조각은 지운다(한글이 깨지지 않게).
 #     아무것도 안 걸리면 로그 끝(빈 줄 제외). 파일을 awk가 끝까지 읽으므로 SIGPIPE가 없다.
 #   정규식은 awk 리터럴로만 쓴다(-v로 넘기면 이스케이프가 먼저 풀린다). mawk 호환을 위해 {n} 반복 표기를 쓰지 않는다.
 extract_errors() {
@@ -60,6 +63,14 @@ extract_errors() {
     return 0
   fi
   LC_ALL=C awk -v max="$max" '
+    function cut(s) {   # 200바이트로 자르고, 잘린 다중 바이트 문자의 앞 조각을 지운다
+      if (length(s) <= 200) return s
+      s = substr(s, 1, 200)
+      if (s ~ /[\300-\367]$/) sub(/.$/, "", s)
+      else if (s ~ /[\340-\367][\200-\277]$/) sub(/..$/, "", s)
+      else if (s ~ /[\360-\367][\200-\277][\200-\277]$/) sub(/...$/, "", s)
+      return s
+    }
     function take(r,   h) {
       if ((r in picked) || used >= max) return
       h = hdr[r]
@@ -76,8 +87,11 @@ extract_errors() {
     }
     /^[[:space:]]+at / { next }
     {
-      if ($0 ~ /(ERROR|Error|error)(:|\[|[[:space:]]|$)|FAIL|FATAL|Exception|Violation|panic:|fatal:|✖|✗|expected .* but was/) k = 1
-      else if ($0 ~ /[Ww]arning|WARN/) k = 3
+      if ($0 ~ /[Ww]arning|WARN/) {   # 경고 줄: 명시적 오류 표지가 있을 때만 1순위
+        if ($0 ~ /(^|[^[:alnum:]_])ERROR(:|\[|[[:space:]]|$)|[A-Za-z0-9_]*Error:|(^|[^[:alnum:]_])error(:|\[)|[[:space:]]error[[:space:]][[:space:]]|FAIL|FATAL|Exception|Violation|panic:|fatal:|✖|✗/) k = 1
+        else k = 3
+      }
+      else if ($0 ~ /(ERROR|Error)(:|\[|[[:space:]]|$)|(^|[^[:alnum:]_])error(:|\[|[[:space:]]|$)|FAIL|FATAL|Exception|Violation|panic:|fatal:|✖|✗|expected .* but was/) k = 1
       else if ($0 ~ /[^[:space:]]+:[0-9]+/) k = 2
       else next
       if (cnt[k] >= max) next
@@ -88,10 +102,10 @@ extract_errors() {
       for (k = 1; k <= 3; k++) for (i = 1; i <= cnt[k]; i++) take(idx[k, i])
       if (used == 0) {
         s = nb - max + 1; if (s < 1) s = 1
-        for (i = s; i <= nb; i++) print substr(ring[i % max], 1, 200)
+        for (i = s; i <= nb; i++) print cut(ring[i % max])
         exit
       }
-      for (r = 1; r <= NR; r++) if (r in picked) print substr(text[r], 1, 200)
+      for (r = 1; r <= NR; r++) if (r in picked) print cut(text[r])
     }' "$log"
   return 0
 }
@@ -104,7 +118,7 @@ mask_secrets() {
   if ! secret_values_to "$vals"; then rm -f "$vals"; cat >/dev/null; return 1; fi
   LC_ALL=C awk 'FILENAME == ARGV[1] { i = index($0, "\t"); if (i) v[++n] = substr($0, i + 1); next }   # FNR == NR은 첫 파일이 비면 틀린다
     { for (k = 1; k <= n; k++) while ((p = index($0, v[k])) > 0) $0 = substr($0, 1, p - 1) "[REDACTED]" substr($0, p + length(v[k])); print }' \
-    "$vals" - | sed -E "s/$REDACT_RE/[REDACTED]/g"
+    "$vals" - | LC_ALL=C sed -E "s/$REDACT_RE/[REDACTED]/g"   # 바이트 단위(비 UTF-8 바이트가 섞여도 sed가 멈추지 않게)
   rm -f "$vals"
 }
 

@@ -763,6 +763,16 @@ t_extract_errors() {
   # 런타임 오류(이름 끝 Error) · 단독 expected 잡음
   { for i in $(seq 1 20); do echo "note: expected behaviour $i"; done; echo "TypeError: cart.total is not a function"; } >"$TMP/rt.log"
   out=$(ee "$TMP/rt.log"); has "TypeError 줄 포착(단독 expected 20줄에 밀리지 않음)" "$out" "TypeError: cart.total is not a function"
+  # 경고 본문의 "error" 단어로 경고가 1순위로 올라가 실제 오류를 밀어내지 않는다
+  { for i in $(seq 1 20); do echo "  $i:5  warning  Missing error handling in block $i"; done; echo "  99:1  error  Actual syntax failure"; } >"$TMP/we.log"
+  out=$(ee "$TMP/we.log"); has "경고 본문의 error 단어: 실제 오류 줄 포함" "$out" "99:1  error  Actual syntax failure"
+  # 200바이트 절단이 한글(UTF-8)을 깨뜨리지 않는다
+  printf '%s error: 끝\n' "$(for i in $(seq 1 100); do printf '가'; done)" >"$TMP/ko.log"
+  out=$(ee "$TMP/ko.log")
+  if command -v iconv >/dev/null; then
+    check "200바이트 절단: 유효한 UTF-8" bash -c 'printf "%s\n" "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1' _ "$out"
+  else echo "  skip UTF-8 검사 (iconv 없음)"; fi
+  check "200바이트 절단: 200바이트 이하" test "$(printf '%s' "$out" | wc -c | tr -d ' ')" -le 200
   # 커스텀 정규식은 grep -E 그대로 (백슬래시 해석이 바뀌지 않는다)
   printf 'a.b-hit\naxb-miss\n' >"$TMP/cr.log"
   out=$(ee "$TMP/cr.log" 'a\.b'); has "커스텀 정규식: a\\.b 일치" "$out" "a.b-hit"; lacks "커스텀 정규식: axb 불일치" "$out" "axb-miss"
@@ -783,6 +793,11 @@ t_extract_errors() {
   out=$(cd "$p" && CHECK_ERR_RE='Unreachable' scripts/check.sh --lint 2>&1); lacks "check.sh: CHECK_ERR_RE 지정 → 그 패턴만" "$out" "12:5"
   cp "$TMP/conf.orig" "$p/harness.conf"
 
+  # mask_secrets: 비 UTF-8 바이트가 섞여도 출력이 사라지지 않고 키 패턴을 가린다
+  out=$(cd "$p" && printf 'ok sk-%s \377 end-mark\n' "1234567890123456789012345" | bash -c 'source scripts/lib.sh; mask_secrets' 2>&1)
+  has "mask_secrets: 비 UTF-8 바이트 + 키 패턴 → [REDACTED]" "$out" "[REDACTED]"
+  has "mask_secrets: 비 UTF-8 바이트가 있어도 나머지 출력 유지" "$out" "end-mark"
+  lacks "mask_secrets: sed 오류 없음" "$out" "illegal byte sequence"
   # mask_secrets: 시크릿 값이 하나도 없어도 줄을 그대로 통과시킨다(빈 값 목록 파일 회귀)
   out=$(cd "$p" && printf 'keep-me-line\n' | bash -c 'source scripts/lib.sh; mask_secrets'); eq "mask_secrets: 시크릿 없음 → 그대로 출력" "$out" "keep-me-line"
   # smoke.sh: 빌드 실패면 build.log 오류 줄, 기동 실패면 app.log 오류 줄(시크릿 값은 가림)
@@ -891,6 +906,22 @@ t_dispatch_inline() {
   has "이름 변경: 새 파일 diff 첨부(--no-renames)" "$out" "diff --git a/src/main/NewName.java"
   has "이름 변경: 옛 파일 삭제 diff 첨부" "$out" "diff --git a/src/main/OldName.java"
   has "미첨부 목록 상한: 40개 + 외 20개" "$out" "… 외 20개 (위 --stat 참고)"
+  # 미첨부 목록 순서: 소스가 새 테스트보다 앞(삭제 없는 테스트가 많아도 소스가 "외 N개" 뒤로 밀리지 않게)
+  for i in $(seq 1 100); do echo "export const bigTwo$i = computeSomething($i) + another($i);"; done >"$p/src/main/Big2.js"
+  for i in $(seq 1 5); do echo "export const s$i = $i;"; done >"$p/src/main/Small.js"
+  for i in $(seq 1 100); do echo "  @Test void newCase$i() { assertTrue(check($i)); }"; done >"$p/tests/NewTest.java"
+  commit_all "$p" order
+  out=$(cd "$p" && DRY_RUN=1 DISPATCH_INLINE_BYTES=2000 scripts/dispatch.sh review DI8 HEAD~1..HEAD 2>&1)
+  a=$(line_of "$out" "\`src/main/Big2.js\` (+100"); b=$(line_of "$out" "\`tests/NewTest.java\` (+100")
+  check "미첨부 목록: 소스가 삭제 없는 테스트보다 앞" test "$a" -gt 0 -a "$a" -lt "$b"
+  # 따옴표로 감싸지는 경로(")가 앞 파일에 붙지 않는다: 본문 유출·크기 부풀림 없음
+  for i in $(seq 1 200); do echo "const q$i = $i;"; done >"$p/src/main/Qa.js"
+  for i in $(seq 1 200); do echo "weird line LEAK$i"; done >"$p/src/main/weird\"quote.txt"
+  commit_all "$p" quoted
+  out=$(cd "$p" && DRY_RUN=1 DISPATCH_INLINE_BYTES=12000 scripts/dispatch.sh review DI9 HEAD~1..HEAD 2>&1)
+  lacks "따옴표 경로: 다른 파일 diff로 본문에 새지 않음" "$out" "LEAK1"
+  out=$(cd "$p" && DRY_RUN=1 DISPATCH_INLINE_BYTES=4000 scripts/dispatch.sh review DI10 HEAD~1..HEAD 2>&1)
+  has "따옴표 경로: 앞 파일 크기를 부풀리지 않음(Qa.js 첨부)" "$out" "diff --git a/src/main/Qa.js"
   # 테스트만 바뀐 대형 diff
   for i in $(seq 1 350); do echo "  @Test void only$i() {}"; done >"$p/tests/OnlyTest.java"; commit_all "$p" tests-only
   out=$(cd "$p" && DRY_RUN=1 scripts/dispatch.sh review DI6 HEAD~1..HEAD 2>&1)

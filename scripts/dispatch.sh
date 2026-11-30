@@ -47,7 +47,7 @@ slot_vendor() {
 #   분류(테스트·문서를 PRIV_RE보다 먼저 판정 — TokenServiceTest가 1순위로 끼지 않게):
 #     제외 = 문서·CI·스냅샷·바이너리 / 1순위 = PRIV_RE·CONTRACT_RE / 2순위 = 나머지 소스 / 3순위 = 테스트(예산이 남을 때만)
 #   같은 순위 안에서는 경로순, 예산에 안 맞는 파일은 건너뛰고 다음 파일을 넣는다(first-fit).
-#   미첨부 파일은 (+추가 / -삭제)와 함께 나열한다: 삭제가 많은 테스트 → 나머지 테스트 → 소스 → 제외 파일, 최대 DISPATCH_UNLISTED_MAX(40)개.
+#   미첨부 파일은 (+추가 / -삭제)와 함께 나열한다: 삭제가 많은 테스트 → 소스 → 나머지 테스트 → 제외 파일, 최대 DISPATCH_UNLISTED_MAX(40)개.
 #   diff는 이름 변경 감지를 끄고(--no-renames) 한 번만 만든 뒤 파일별로 나눈다. 한 파일도 못 넣으면 아무것도 출력하지 않는다.
 #   lockfile·minified(DIFF_NOISE)는 여기서 다루지 않는다(호출자의 note가 알린다).
 select_inline() {
@@ -64,8 +64,10 @@ select_inline() {
   grep -E "$PRIV_RE|$CONTRACT_RE" "$d/paths" >"$d/p" || true
   # 파일별 diff 조각 크기(바이트). "diff --git a/X b/X"에서 X를 길이로 잘라 낸다(공백이 든 경로 포함, 따옴표로 감싼 경로는 건너뜀)
   LC_ALL=C awk '
-    /^diff --git a\// {
-      r = substr($0, 14); n = length(r); cur = ""
+    /^diff --git / {   # 파일 경계마다 상태를 먼저 비운다(따옴표로 감싼 경로 "a/..."는 이름을 못 읽어도 앞 파일에 붙지 않게)
+      cur = ""; r = ""
+      if (substr($0, 1, 13) == "diff --git a/") r = substr($0, 14)
+      n = length(r)
       if (n % 2 == 1) { l = (n - 3) / 2; p = substr(r, 1, l); if (substr(r, l + 1, 3) == " b/" && substr(r, l + 4) == p) cur = p }
     }
     cur != "" { sz[cur] += length($0) + 1 }
@@ -92,7 +94,7 @@ select_inline() {
       for (c = 1; c <= 4; c++) for (i = 1; i <= cnt[c]; i++) {
         p = L[c, i]
         if (p in sel) { printf "S\t%s\n", p; continue }
-        if (c == 3) g = (D[p] + 0 > A[p] + 0) ? 1 : 2; else if (c == 4) g = 4; else g = 3
+        if (c == 3) g = (D[p] + 0 > A[p] + 0) ? 1 : 3; else if (c == 4) g = 4; else g = 2
         printf "U\t%d\t%d\t%d\t%s\t%s\t%s\n", g, (g == 1 ? D[p] : 0), ++k, A[p], D[p], p
       }
     }' "$d/x" "$d/t" "$d/p" "$d/sizes" "$d/num" >"$d/plan"   # 빈 파일도 순서가 밀리지 않게 FILENAME으로 구분한다
@@ -102,8 +104,10 @@ select_inline() {
   awk -F'\t' '$1 == "S" { print substr($0, 3) }' "$d/plan" >"$d/sel"
   body=$(LC_ALL=C awk '
     FILENAME == ARGV[1] { want[$0] = 1; next }
-    /^diff --git a\// {
-      r = substr($0, 14); n = length(r); cur = ""
+    /^diff --git / {   # 파일 경계마다 상태를 먼저 비운다(따옴표로 감싼 경로 "a/..."는 이름을 못 읽어도 앞 파일에 붙지 않게)
+      cur = ""; r = ""
+      if (substr($0, 1, 13) == "diff --git a/") r = substr($0, 14)
+      n = length(r)
       if (n % 2 == 1) { l = (n - 3) / 2; p = substr(r, 1, l); if (substr(r, l + 1, 3) == " b/" && substr(r, l + 4) == p) cur = p }
       on = (cur != "" && (cur in want))
     }
