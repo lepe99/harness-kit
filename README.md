@@ -1,7 +1,7 @@
 # harness-kit
 
 > **Claude Code · Codex · Antigravity CLI(agy)로 실제 프로젝트를 개발할 때 쓰는 경량 운영 하네스**  
-> 버전 **v4.4.0** (2026-12-01) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`examples/`](./examples/) · [MIT](./LICENSE)
+> 버전 **v4.4.1** (2026-12-01) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`examples/`](./examples/) · [MIT](./LICENSE)
 
 별도 서버나 프레임워크 없이, **짧은 규칙 파일(111줄)과 쉘 스크립트**를 프로젝트에 복사해 바로 씁니다.  
 핵심 목표는 세 가지입니다. **토큰은 아끼고, 시크릿은 지키고, 에이전트가 짠 코드의 품질을 기계적으로 끌어올리는 것.**
@@ -14,7 +14,7 @@
 - [어떤 프로젝트에 쓸 수 있나요?](#어떤-프로젝트에-쓸-수-있나요)
 - [설치](#설치)
 - [어떻게 쓰나요? (처음부터 PR까지)](#어떻게-쓰나요-처음부터-pr까지)
-- [상황별 확장 레시피](#상황별-확장-레시피)
+- [상황별 확장 레시피](#상황별-확장-레시피) (외부 스킬과 함께 쓰기는 [D](#d-외부-스킬과-함께-쓰기-맷-포콕-skills--pstack))
 - [명령어 한눈에 보기](#명령어-한눈에-보기)
 - [참고 가이드](#참고-가이드) · [고급 옵션 (선택)](#고급-옵션-선택)
 
@@ -69,7 +69,8 @@ AI 코딩 에이전트로 작은 예제가 아니라 **실제 프로젝트**를 
 
 **필요 환경**: macOS(기본 Bash 3.2) · Linux · Windows(WSL) / `git`, `bash`, `curl`, `rsync`  
 *(외부 오케스트레이터 · API 키 · `jq` 없이 코어 전체가 바로 동작합니다.)*  
-**교차 리뷰어로 `claude` CLI를 쓸 때**: **2.1.332 이상**을 씁니다(실측으로 검증한 버전. 2.1.274 미만은 빈 MCP 설정에서 첫 턴이 지연되는 CLI 버그가 있고, 그 사이 버전은 리뷰어 플래그 지원을 확인하지 않았습니다). 리뷰가 `unknown option`으로 실패하면 `claude update`로 올립니다.
+**교차 리뷰어로 `claude` CLI를 쓸 때**: **2.1.332 이상**을 씁니다(실측으로 검증한 버전. 2.1.274 미만은 빈 MCP 설정에서 첫 턴이 지연되는 CLI 버그가 있고, 그 사이 버전은 리뷰어 플래그 지원을 확인하지 않았습니다). 리뷰가 `unknown option`으로 실패하면 `claude update`로 올립니다.  
+**교차 리뷰어로 `codex` CLI를 쓸 때**: **0.172.0 이상**을 씁니다(실측으로 검증한 버전. 리뷰 대화를 `~/.codex/sessions`에 남기지 않는 `--ephemeral`을 씁니다). 리뷰가 `unknown option`으로 실패하면 `codex update`로 올립니다.
 
 ```bash
 # 키트는 프로젝트 밖 한 곳(~/.cache/harness-kit)에 받아 둔다. 두 번째부터는 최신으로 갱신만 한다
@@ -120,6 +121,18 @@ git add -A && git commit -m "chore: harness-kit 설치"
 1) 먼저 docs/design.md에 핵심 설계를 정리하고, AGENTS.md의 <...>(경로·명세 요약·구조·보안 규칙, 150줄 이내)와 .harness/NEXT.md(태스크 순서)를 채워 줘.
 2) 프로젝트 초기 스캐폴딩과 최소 테스트 1개를 만든 뒤, harness.conf(모노레포면 .harness/stacks.conf)에 LINT_CMD·TEST_CMD·START_CMD를 연결해 줘.
 3) scripts/doctor.sh와 scripts/check.sh가 모두 통과하는지 확인하고 결과를 요약해 줘.
+```
+
+**스킬을 함께 쓸 때** ([D. 외부 스킬과 함께 쓰기](#d-외부-스킬과-함께-쓰기-맷-포콕-skills--pstack)의 스킬을 `~/.claude/skills`에 설치한 경우): 위 1)을 스킬 순서로 바꿉니다. 각 스킬은 사용자가 직접 부르는 스킬이라, 단계마다 슬래시 명령을 입력합니다.
+```text
+1) /setup-matt-pocock-skills — 이슈 트래커는 Local markdown(.scratch/)으로 해 줘.
+2) /grill-with-docs — <프로젝트 설명>을 설계해 줘. 용어는 GLOSSARY.md, 결정은 docs/adr/에 남겨.
+3) /to-spec — 지금까지 합의한 내용으로 명세를 써 줘.
+4) /to-tickets — 명세를 수직 슬라이스 티켓으로 나눠 줘.
+5) AGENTS.md 0절에 GLOSSARY.md·docs/adr/·명세 경로를 적고 1·2절을 채워 줘(150줄 이내).
+   .harness/NEXT.md 진행 순서에는 .scratch/<기능>/issues/의 티켓 파일 경로를 순서대로 한 줄씩 넣어 줘.
+   harness.conf의 MD_ALLOW_RE 끝에 |^\.scratch/|^docs/agents/ 를 더해 줘.
+6) 스캐폴딩·harness.conf 연결·doctor.sh/check.sh 확인은 위 2)·3)과 같아.
 ```
 
 직접 채워도 됩니다. 손댈 파일은 딱 두 개입니다.
@@ -248,6 +261,51 @@ ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 검증
 | **모노레포 (스택 2개+)** | `install.sh . --write-stacks` → `.harness/stacks.conf` 생성, 바뀐 스택만 자동 검사([멀티 스택](#멀티-스택)) |
 | **CLI · SDK · 인프라** | `install.sh . --pack cli` 또는 `--pack infra` → `VERIFY_CMD` 연결([도메인 팩](#도메인-팩)) |
 
+### D. 외부 스킬과 함께 쓰기 (맷 포콕 skills · pstack)
+키트는 외부 스킬 없이 100% 동작합니다. 함께 쓴다면 역할을 나눕니다. **하네스는 운영 레일(실행·검증·리뷰·시크릿), 외부 스킬은 메인 세션에서 단계당 한 번 쓰는 플레이북**입니다. 스킬이 만든 파일이 하네스의 정해진 자리에 떨어지면, 그다음은 하네스 명령이 이어받습니다.
+
+**설치 위치 — 리뷰어 토큰에 영향을 줍니다.** 리뷰어는 메인 세션의 전역 스킬 목록을 매 호출 읽을 수 있습니다(v4.4.1 실측, 더미 스킬 50개 기준 호출당 입력).
+
+| 스킬 위치 | `claude` 리뷰어 | `codex` 리뷰어 | `agy` 리뷰어 |
+|---|---|---|---|
+| `~/.claude/skills` | 읽지 않음 | 읽지 않음 | 읽지 않음 |
+| `~/.agents/skills` | 읽지 않음 | **+3,221 토큰** | **+3,806 토큰** |
+| `~/.codex/skills` | 읽지 않음 | **+3,241 토큰** | (미측정) |
+
+- 메인이 Claude면 외부 스킬은 **`~/.claude/skills`**에 둡니다. 어느 리뷰어도 읽지 않습니다(`claude` 리뷰어는 `--disable-slash-commands`로 끕니다).
+- 메인이 `codex`·`agy`라 `~/.agents/skills`가 필요하면, 리뷰어를 `claude`로 두는 쪽이 스킬 비용이 가장 적습니다. `agy`는 스킬을 끄는 옵션이 없고, `--disable-slash-commands`로도 스킬 목록이 빠지지 않습니다.
+- `scripts/doctor.sh`가 충돌 스킬, 하네스에 연결되지 않은 검증 스킬, 리뷰어가 읽는 전역 스킬이 20개 이상인 경우를 경고합니다(감지만 하고 고치지는 않습니다).
+  - Claude 플러그인으로 설치한 스킬은 `~/.claude/plugins/cache` 아래를 훑어 찾습니다. 캐시 구조가 바뀌면 놓칠 수 있습니다.
+  - `~/.gemini/config/skills`는 `agy`(Antigravity CLI)의 스킬 경로라서 함께 봅니다.
+
+**단계별 접점**
+| 단계 | 스킬 (출처) | 결과물이 떨어지는 곳 | 다음 하네스 동작 |
+|---|---|---|---|
+| 준비 (1회) | `setup-matt-pocock-skills` (맷 포콕) | `CLAUDE.md`의 `## Agent skills` 블록, `docs/agents/` | 트래커는 **Local markdown**(`.scratch/`)을 고릅니다 |
+| 설계 | `grill-with-docs` (맷 포콕, `grilling`·`domain-modeling` 함께 설치) | `GLOSSARY.md`, `docs/adr/` | `AGENTS.md` 0절 용어집·설계 결정 칸에 경로, 2절 구조 규칙 |
+| 명세 | `to-spec` (맷 포콕) | `.scratch/<기능>/spec.md` | `AGENTS.md` 0절 명세 경로, 1절 요약 |
+| 태스크 분해 | `to-tickets` (맷 포콕) | `.scratch/<기능>/issues/NN-*.md` (티켓당 1파일, 수직 슬라이스) | `.harness/NEXT.md` 진행 순서에 티켓 파일 경로를 한 줄씩 |
+| 구현 | `tdd` (맷 포콕 또는 pstack 중 **하나만**) | 태스크 안 | `scripts/check.sh` → 커밋 → `dispatch.sh review`. `loop-guard`는 2회 실패를 TDD 정상 흐름으로 봅니다 |
+| 위험한 변경 전 | `blast-radius` (pstack) | 커밋 전 1회 영향 점검 | 큰 변경에 권하는 `arena`(여러 모델 병렬) 단계는 건너뜁니다 |
+| 검증 구축 | `create-verification-skill` (pstack) | 기본 `.cursor/skills/verify-<app>/` → **`.claude/skills/verify-<app>/`에 만들라고 지시** | 스킬이 만든 일괄 실행 스크립트(Launch→Drive→Evidence→Cleanup)를 `VERIFY_CMD`에 연결하고 증거는 `$VERIFY_OUT`에 쓰게 합니다. 일괄 스크립트가 없으면 `scripts/smoke.d/`로 옮깁니다 |
+| 교정 승격 | `correct` (pstack) | 반복 실수 → 구조·타입·린트 | 규칙 표는 `AGENTS.md`가 아닌 `docs/`에 두라고 지시합니다(150줄 원칙). 외부 위임은 `dispatch.sh task LESSON` |
+| PR 직전 | (외부 스킬 없음) | — | `dispatch.sh task NOCOMMENT` 목록 → 메인이 적용 |
+
+**쓰지 않는 스킬** — 메인 세션 하나·메인 한도·상시 로드 원칙과 겹칩니다.
+| 스킬 | 이유 | 하네스에서는 |
+|---|---|---|
+| `poteto-mode` (pstack) | 자체 라우팅이 진행 순서를 덮어씁니다 | `.harness/NEXT.md` |
+| `swarm` · `arena` (pstack), `implement-spec` (맷 포콕) | 병렬 작업자·서브에이전트를 메인 한도로 띄웁니다 | 메인 단독 구현 + `dispatch.sh task` |
+| `code-review` (맷 포콕), `interrogate` (pstack) | 병렬·다중 모델 리뷰를 메인 한도로 돌립니다 | `dispatch.sh review`(다른 벤더, 비동기) |
+| `implement` (맷 포콕) | 끝에 `code-review`를 반드시 부릅니다 | `tdd` 직접 사용 + `dispatch.sh review` |
+| `setup-pstack` | `~/.claude/rules`에 항상 읽히는 규칙을 씁니다 | `.harness/models.env` |
+| `handoff` · `retro` (맷 포콕) | 인수인계·회고 문서가 따로 생깁니다 | `NEXT.md` "현재 상태" · LESSON |
+| `no-comments` (pstack) | 단독 설치로는 동작하지 않습니다(`comment-sicko` 에이전트·`poteto-mode`에 의존) | `dispatch.sh task NOCOMMENT` |
+
+- `maintain-verification-skill`(pstack)은 기능별 병렬 서브에이전트를 띄우고 PR을 만듭니다. 기능 동결 뒤 한 번 정도만 쓰고, PR은 요청할 때만 만듭니다.
+- `.scratch/`·`docs/agents/`의 새 마크다운은 커밋 훅의 "요청받지 않은 문서" 경고에 걸립니다. 이 스킬들을 쓴다면 `harness.conf`의 `MD_ALLOW_RE` 끝에 `|^\.scratch/|^docs/agents/`를 더합니다.
+- 시작 프롬프트는 [새 빈 프로젝트에서 시작할 때](#새-빈-프로젝트에서-시작할-때)의 "스킬을 함께 쓸 때"에 있습니다.
+
 ---
 
 ## 명령어 한눈에 보기
@@ -362,6 +420,7 @@ ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 리뷰
   - 순서: ① 권한·보안·계약 파일(`PRIV_RE`·`CONTRACT_RE`) → ② 나머지 소스 → ③ 테스트(예산이 남을 때만). 문서·CI·스냅샷·바이너리는 첨부하지 않습니다. 같은 순위 안에서는 경로순이고, 예산에 안 맞는 파일은 건너뛰고 다음 파일을 넣습니다.
   - 첨부하지 못한 파일은 `(+추가 / -삭제)`와 함께 나열하고 "직접 확인할 것"을 안내합니다. 삭제가 많은 테스트 파일(테스트 약화 의심) → 소스 → 나머지 테스트 → 문서·CI 순이고, 최대 `DISPATCH_UNLISTED_MAX`(40)개까지 적습니다.
   - **계측**: 리뷰를 띄울 때마다 첨부 방식(`full`·`selective`·`none`)·첨부 바이트·미첨부 수를 `.harness/metrics/dispatch.jsonl`에 남기고, 기본 `cli` 어댑터는 jq가 있으면 리뷰어의 턴·도구 호출·`git diff` 호출·토큰을 `reviewer-usage.jsonl`에 남깁니다(claude `--output-format stream-json`, codex `--json`, agy `stream-json`. paseo는 `review-status.sh --done` 때 `paseo logs`로 도구·`git diff` 호출 수만 — 토큰 합계는 주지 않음). `REVIEW_USAGE=0`이면 남기지 않습니다. `scripts/metrics.sh` 6절이 **슬롯(리뷰어)별로 나눠** 첨부 방식을 비교하므로, 예산(`DISPATCH_INLINE_BYTES`)을 바꿔 가며 실제 효과를 확인할 수 있습니다. 의사결정 레이어 없이도 동작합니다.
+  - **공유**: `scripts/metrics.sh --share`는 리뷰 ID를 뺀 리포트에 환경 한 줄(OS·bash·오케스트레이터·의사결정 레이어)을 붙여 ```` ```text ```` 블록으로 출력합니다. 저장소 이름·경로·커밋 SHA·시크릿은 나오지 않고 네트워크도 쓰지 않습니다. 출력을 확인한 뒤 이슈 템플릿 "실측 지표 공유"에 붙이면 됩니다(`CONTRIBUTING.md` "실측 제보"). `.jsonl` 원본은 경로·SHA가 들어 있어 올리지 않습니다.
   - 실측(대형 커밋이 많은 프로젝트, 194커밋 중 91건이 16KB 상한 초과): 프로덕션 변경 줄 커버리지 중앙값이 16KB에서 40.7%, 32KB에서 100%(평균 79.6%)였습니다. 미첨부 파일은 어차피 리뷰어가 따로 읽어야 하고, 도구 호출마다 대화 전체가 다시 입력되므로 처음에 첨부하는 편이 대개 싸서 기본값을 32KB로 둡니다.
 
 ## 오케스트레이터 어댑터 (`ORCH_BACKEND`)
@@ -431,11 +490,10 @@ ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 리뷰
 </details>
 
 <details>
-<summary>paseo 오케스트레이터 · OS 샌드박스 · 외부 스킬 · TokenEconomizer</summary>
+<summary>paseo 오케스트레이터 · OS 샌드박스 · TokenEconomizer</summary>
 
 - **`paseo` 오케스트레이터**: `.harness/models.local.env`에 `ORCH_BACKEND="paseo"` 설정. 에이전트가 결과 파일을 직접 쓰고 권한 대기(`perm`) 상태가 보입니다. 기본 모드: `claude`·`antigravity`=`auto`, `codex`=`auto-review`.
 - **OS 샌드박스 (Claude Code, macOS)**: `.claude/settings.json`에 `sandbox.enabled: true`, `filesystem.denyRead: ["../.secrets", "./.env"]`, `excludedCommands`에 `scripts/test.sh --live`, `smoke.sh`, `verify.sh`, `probe.sh`, `run-local.sh` 등록(`allowUnsandboxedCommands: false`).
-- **외부 스킬(선택)**: 키트 단독으로 100% 동작합니다. 함께 쓰려면 개인 전역(`~/.agents/skills/`)에 필요한 것만 선별 설치하세요(설계 `grill-me`·`domain-modeling`·`codebase-design`, 검증 `create-verification-skill`, 정리 `no-comments`). `pstack`의 `poteto-mode`·`swarm`·`setup-pstack`은 오케스트레이션이 충돌하므로 설치하지 않습니다.
 - **`TokenEconomizer`**: 같은 저장소에서 5세션 이상 반복하는 장기 프로젝트에서만 `Tool pruning`·`Failure-loop guard` 위주로 사용하세요.
 
 </details>
@@ -445,5 +503,6 @@ ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 리뷰
 ## 참고 자료
 
 - Lauren Tan (`@poteto`), [All Code Is Slop (Except Mine)](https://www.youtube.com/watch?v=O_zcc6Xl12g) ([AI Engineer Talk Page](https://ai.engineer/talks/O_zcc6Xl12g-all-code-is-slop-except-mine)) — Poteto Pyramid, 교정 승격 루프, 주석 정리
-- [`cursor/plugins` `pstack`](https://github.com/cursor/plugins/tree/main/pstack) — 선택 외부 스킬 참고
+- [`cursor/plugins` `pstack`](https://github.com/cursor/plugins/tree/main/pstack) — 선택 외부 스킬(검증·교정 승격) — [D. 외부 스킬과 함께 쓰기](#d-외부-스킬과-함께-쓰기-맷-포콕-skills--pstack)
+- [`mattpocock/skills`](https://github.com/mattpocock/skills) — 선택 외부 스킬(설계·명세·태스크 분해)
 - [TypeSafe AI (System One / Jev)](https://docs.typesafe.ai/) — 선택 의사결정 레이어 API 규격

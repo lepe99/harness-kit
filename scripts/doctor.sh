@@ -3,7 +3,7 @@
 #   scripts/doctor.sh          전체 점검
 #   scripts/doctor.sh --cli    교차 리뷰 CLI 점검만(install.sh가 설치 끝에 부른다)
 # 항목: AGENTS.md 빈칸·크기 / harness.conf·stacks.conf 명령 / pre-commit 훅 / 시크릿(scripts/env-check.sh 요약)
-#       / 역할 슬롯의 CLI 설치·교차 벤더 / 의사결정 레이어 설정
+#       / 역할 슬롯의 CLI 설치·교차 벤더 / 의사결정 레이어 설정 / 외부 스킬(충돌·검증 스킬 미연결·리뷰어 스킬 부담, 감지만)
 # 표시: [OK] [WARN] [FAIL] [INFO]. FAIL(env-check FAIL)이 있으면 exit 1, 그 외 0. jq·외부 CLI 없이 동작한다.
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
@@ -135,6 +135,58 @@ else
   command -v jq >/dev/null || warn "jq 없음 — 의사결정 레이어가 규칙으로 폴백한다"
   info "연결 확인: scripts/decide.sh --probe / 기록 보기: scripts/metrics.sh"
 fi
+
+# 7. 외부 스킬 (선택 · 감지만 한다. 스킬을 지우거나 설정을 바꾸지 않는다) — README "외부 스킬과 함께 쓰기"
+#    ① 하네스와 충돌하는 스킬 ② 검증 스킬(verify-*)이 있는데 harness.conf 미연결 ③ codex·agy 리뷰어가 읽는 전역 스킬이 많음
+skill_count() { local d n=0; for d in "$1"/*/; do [[ -f ${d}SKILL.md ]] && n=$((n + 1)); done; echo "$n"; }
+check_skills() {
+  local roots=() r d name hits="" vhits="" rv fb eff effc n line
+  local codex_home=${CODEX_HOME:-$HOME/.codex}
+  # 전역: ~/.gemini/config/skills는 agy(Antigravity CLI)의 스킬 경로다(Gemini CLI 지원이 아님)
+  for r in "$HOME/.agents/skills" "$HOME/.claude/skills" "$codex_home/skills" "$HOME/.gemini/config/skills" \
+           "$ROOT/.agents/skills" "$ROOT/.claude/skills" "$ROOT/.cursor/skills"; do
+    [[ -d $r ]] && roots+=("$r")
+  done
+  # Claude Code 플러그인으로 설치한 스킬(캐시 구조가 바뀌면 못 찾을 수 있다 — README에 감지 한계로 적는다)
+  if [[ -d $HOME/.claude/plugins/cache ]]; then
+    while IFS= read -r line; do [[ -n $line ]] && roots+=("$line"); done \
+      < <(find "$HOME/.claude/plugins/cache" -maxdepth 5 -type d -name skills 2>/dev/null)
+  fi
+  for r in ${roots[@]+"${roots[@]}"}; do   # bash 3.2 + set -u: 빈 배열 전개 방지
+    # 메인 단독·한도 보호·상시 로드 원칙과 부딪히는 스킬(이름이 고유한 것만)
+    for name in poteto-mode swarm arena setup-pstack implement-spec interrogate; do
+      [[ -d $r/$name ]] && hits="$hits"$'\n'"       - $name ($r/$name)"
+    done
+    # code-review는 흔한 이름이라 맷 포콕 스킬(두 축 리뷰를 병렬 서브에이전트로 돌림)일 때만 본다
+    d="$r/code-review/SKILL.md"
+    if [[ -f $d ]] && grep -qF 'Two-axis review' "$d" && grep -qF 'parallel sub-agents' "$d"; then
+      hits="$hits"$'\n'"       - code-review ($r/code-review)"
+    fi
+  done
+  if [[ -n $hits ]]; then
+    warn "하네스와 충돌하는 외부 스킬 — 메인 세션 하나·메인 한도 원칙과 겹친다(README \"외부 스킬과 함께 쓰기\"):$hits"
+  fi
+  # 검증 스킬: create-verification-skill 기본 위치(.cursor/skills) 포함. VERIFY_CMD·START_CMD가 둘 다 비면 verify.sh가 돌지 않는다
+  for r in "$ROOT/.agents/skills" "$ROOT/.claude/skills" "$ROOT/.cursor/skills"; do
+    for d in "$r"/verify-*/; do [[ -f ${d}SKILL.md ]] && vhits="$vhits ${d%/}"; done
+  done
+  if [[ -n $vhits && -z $VC && -z $SC ]]; then
+    warn "검증 스킬이 있지만 harness.conf의 VERIFY_CMD·START_CMD가 비어 있음:$vhits → 스킬의 일괄 실행 스크립트를 VERIFY_CMD에 연결하거나 scripts/smoke.d/로 옮긴다"
+  fi
+  # codex·agy 리뷰어는 ~/.agents/skills(codex는 $CODEX_HOME/skills도)의 스킬 설명을 매 호출 읽는다(v4.4.1 실측: 스킬당 약 64~76토큰)
+  rv=${ROLE_REVIEW:-}; fb=${ROLE_REVIEW_FALLBACK:-}; eff=$rv
+  [[ $(slot_vendor "$rv") == "$MAIN_VENDOR" && -n $fb ]] && eff=$fb
+  effc=$(slot_cli "$eff")
+  if [[ $effc == codex || $effc == agy ]]; then
+    n=$(skill_count "$HOME/.agents/skills")
+    [[ $effc == codex ]] && n=$((n + $(skill_count "$codex_home/skills")))
+    if (( n >= 20 )); then
+      warn "리뷰어($effc)가 읽는 전역 스킬 ${n}개 — 리뷰 호출마다 입력이 늘어난다. 메인이 Claude면 외부 스킬은 ~/.claude/skills에 둔다(codex·agy는 읽지 않음)"
+    fi
+  fi
+  [[ -n $hits || ( -n $vhits && -z $VC && -z $SC ) ]] || ok "외부 스킬: 충돌·미연결 없음"
+}
+check_skills
 
 echo
 if (( N_FAIL )); then echo "결과: FAIL ${N_FAIL}건 / WARN ${N_WARN}건"; exit 1; fi

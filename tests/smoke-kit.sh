@@ -360,6 +360,7 @@ EOF
   check "cli: 결과 파일 생성" wait_file "$p/.harness/reviews/T1.md"
   lacks_line "cli: codex/default → -m 생략" "$argv" "-m"
   has "cli: codex read-only 샌드박스" "$(cat "$argv" 2>/dev/null)" "read-only"
+  check "cli: codex 세션 미저장 --ephemeral" grep -qxF -- "--ephemeral" "$argv"
   out=$(cd "$p" && PATH="$P2" scripts/review-status.sh 2>&1)
   has "review-status.sh: 판정 읽기" "$out" "판정: PASS"
   out=$(cd "$p" && PATH="$P2" scripts/review-status.sh --done T1 2>&1)
@@ -453,6 +454,42 @@ t_doctor() {
   out=$(cd "$p" && PATH="$TMP/nocli" scripts/doctor.sh --cli 2>&1)
   has "doctor.sh --cli: 다른 벤더 CLI 없음 안내" "$out" "다른 벤더 CLI"
   out=$(cd "$p" && PATH="$TMP/nocli" scripts/doctor.sh 2>&1); check "doctor.sh: jq·CLI 없는 PATH에서도 exit 0" test $? -eq 0
+
+  # v4.4.1 외부 스킬 감지: 호스트 전역 스킬과 격리한 HOME에서 본다
+  local fh="$TMP/fakehome" i
+  mkskill() { mkdir -p "$1"; printf -- '---\nname: %s\ndescription: test\n---\n%s\n' "${1##*/}" "${2:-body}" >"$1/SKILL.md"; }
+  dr() { (cd "$p" && HOME="$fh" HARNESS_SECRET_FILE="$sec" "$@" scripts/doctor.sh 2>&1); }
+  mkdir -p "$fh"
+  out=$(dr env); has "doctor.sh 스킬: 없음 → 충돌·미연결 없음" "$out" "외부 스킬: 충돌·미연결 없음"
+  mkskill "$fh/.agents/skills/poteto-mode"
+  out=$(dr env); check "doctor.sh 스킬: 충돌 스킬은 WARN이라 exit 0" test $? -eq 0
+  has "doctor.sh 스킬: 충돌 스킬 경고" "$out" "하네스와 충돌하는 외부 스킬"
+  has "doctor.sh 스킬: 충돌 스킬 경로 표시" "$out" "poteto-mode ($fh/.agents/skills/poteto-mode)"
+  rm -rf "$fh/.agents"
+  mkskill "$fh/.codex/skills/swarm"
+  out=$(dr env); has "doctor.sh 스킬: \$CODEX_HOME/skills도 탐색" "$out" "swarm ($fh/.codex/skills/swarm)"
+  rm -rf "$fh/.codex"
+  mkskill "$fh/.claude/plugins/cache/mk/pstack/1.0/skills/poteto-mode"
+  out=$(dr env); has "doctor.sh 스킬: Claude 플러그인 캐시도 탐색" "$out" "poteto-mode ($fh/.claude/plugins/cache/mk/pstack/1.0/skills/poteto-mode)"
+  rm -rf "$fh/.claude"
+  mkskill "$fh/.claude/skills/code-review" "Generic review checklist."
+  out=$(dr env); lacks "doctor.sh 스킬: 흔한 이름 code-review는 이름만으로 경고하지 않음" "$out" "하네스와 충돌하는 외부 스킬"
+  mkskill "$fh/.claude/skills/code-review" "Two-axis review of the diff. Runs both reviews in parallel sub-agents."
+  out=$(dr env); has "doctor.sh 스킬: 맷 포콕 code-review는 판별 문자열로 경고" "$out" "code-review ($fh/.claude/skills/code-review)"
+  rm -rf "$fh/.claude"
+  mkskill "$p/.cursor/skills/verify-app"
+  out=$(dr env); has "doctor.sh 스킬: verify-* 있는데 VERIFY_CMD·START_CMD 비어 있음 → 경고" "$out" "검증 스킬이 있지만 harness.conf"
+  cp "$p/harness.conf" "$TMP/doctor-harness.conf"
+  sed 's|^VERIFY_CMD=.*|VERIFY_CMD="true"|' "$TMP/doctor-harness.conf" >"$p/harness.conf"
+  out=$(dr env); lacks "doctor.sh 스킬: VERIFY_CMD 설정 → 검증 스킬 경고 없음" "$out" "검증 스킬이 있지만"
+  cp "$TMP/doctor-harness.conf" "$p/harness.conf"; rm -rf "$p/.cursor"
+  for ((i = 1; i <= 20; i++)); do mkskill "$fh/.agents/skills/s$i"; done
+  out=$(dr env ROLE_REVIEW="codex/default"); has "doctor.sh 스킬: codex 리뷰어 + 전역 스킬 20개 → 경고" "$out" "리뷰어(codex)가 읽는 전역 스킬 20개"
+  out=$(dr env ROLE_REVIEW="antigravity/default"); has "doctor.sh 스킬: agy 리뷰어도 경고" "$out" "리뷰어(agy)가 읽는 전역 스킬 20개"
+  out=$(dr env MAIN_VENDOR="codex" ROLE_REVIEW="codex/default" ROLE_REVIEW_FALLBACK="claude/default"); lacks "doctor.sh 스킬: claude 리뷰어면 경고 없음" "$out" "가 읽는 전역 스킬"
+  rm -rf "$fh/.agents/skills/s20"
+  out=$(dr env ROLE_REVIEW="codex/default"); lacks "doctor.sh 스킬: 19개면 경고 없음" "$out" "가 읽는 전역 스킬"
+  rm -rf "$fh"
 }
 
 # ── 의사결정 레이어 ─────────────────────────────────────────────
@@ -726,6 +763,20 @@ EOF
   has "metrics.sh: 2~5절은 현재 질문 버전 기록만(1건)" "$out" ", 성공 1건)"
   has "metrics.sh: 헤더에 현재 질문 버전" "$out" "질문 버전: 2)"
   sed 's/"version": 2,/"version": 1,/' "$TMP/q2.json" >"$p/scripts/gate-questions.json"   # 이후 검사는 원래 질문 파일로
+  # --share (v4.4.1): 3절의 리뷰 ID 목록을 지우고, 환경 한 줄 + ```text 블록으로 감싼다
+  grep '"kind":"commit_review_routing"' "$d" | tail -1 | jq -c '.id = "JSHARE1" | .tier_direction = "down" | .disagree = true | .fallback = false' >>"$d"
+  printf '{"ts":%s,"id":"JSHARE1","range_sha":null,"verdict":"FIX_REQUIRED","blocker_n":0,"major_n":1,"minor_n":0,"promo_n":0}\n' "$(date +%s)" >>"$p/.harness/metrics/reviews.jsonl"
+  out=$(cd "$p" && scripts/metrics.sh 2>&1)
+  has "metrics.sh: (전제) 3절에 하향 누락 리뷰 ID" "$out" "BLOCKER·MAJOR 발생 1건 — JSHARE1"
+  out=$(cd "$p" && jev scripts/metrics.sh --share 2>&1); check "metrics.sh --share: exit 0" test $? -eq 0
+  lacks "metrics.sh --share: 리뷰 ID 제거" "$out" "JSHARE1"
+  has "metrics.sh --share: 3절 집계는 유지" "$out" "BLOCKER·MAJOR 발생 1건"
+  has "metrics.sh --share: 코드블록 시작" "$(head -1 <<<"$out")" '```text'
+  eq "metrics.sh --share: 코드블록 끝" "$(tail -1 <<<"$out")" '```'
+  has "metrics.sh --share: 환경 한 줄" "$(sed -n 2p <<<"$out")" "환경: $(uname -s) · bash "
+  has "metrics.sh --share: 의사결정 레이어 표시" "$out" "decider=jev/"
+  lacks "metrics.sh --share: 프로젝트 경로 미노출" "$out" "$p"
+  out=$(cd "$p" && scripts/metrics.sh --share --model no-such-model 2>&1); check "metrics.sh --share --model 조합: exit 0" test $? -eq 0
 
   # 7. 장애 폴백
   echo '{"detail":"questions.q: unknown type"}' >"$mock/response.json"; echo 400 >"$mock/status"
@@ -1065,6 +1116,9 @@ EOF
   has "metrics.sh: selective 줄(M1·M6)" "$out" "selective: 2건"
   has "metrics.sh: full 줄(M2·M3)" "$out" "full: 2건"
   has "metrics.sh: 리뷰어 git diff 평균" "$out" "git diff 1"
+  out=$(cd "$p" && scripts/metrics.sh --share 2>&1); check "metrics.sh --share: none에서도 exit 0" test $? -eq 0
+  has "metrics.sh --share(none): 6절 포함" "$out" "6. 슬롯·첨부 방식별 리뷰어 사용량"
+  has "metrics.sh --share(none): decider=none" "$out" "decider=none/"
   # jq가 없으면 예전처럼 텍스트 모드로 띄우고 사용량은 남기지 않는다
   mkdir -p "$TMP/nojq-m"; path_without "$TMP/nojq-m" jq codex claude; ln -sf "$d/claude" "$TMP/nojq-m/claude"
   echo "export const c = 1;" >"$p/src/c.js"; commit_all "$p" nojq

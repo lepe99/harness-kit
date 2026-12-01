@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # 의사결정 레이어 관측 리포트(읽기 전용): 섀도 기록을 보고 enforce로 바꿔도 되는지 판단한다.
-#   scripts/metrics.sh [--model <버전 ID>]   기본은 가장 최근에 답한 모델 버전
+#   scripts/metrics.sh [--model <버전 ID>] [--share]   기본은 가장 최근에 답한 모델 버전
+#     --share  공유용 요약: 환경 한 줄(OS·bash·오케스트레이터·의사결정 레이어) + 리뷰 ID를 뺀 리포트를 ```text 블록으로 감싼다.
+#              저장소 이름·경로·커밋 SHA·리뷰 ID·시크릿은 나오지 않는다. 읽기 전용·네트워크 없음. 이슈 템플릿 "실측 지표 공유"에 붙인다
 #   2~5절은 그 모델 + 그 모델 기록의 가장 최근 질문 버전(gate-questions.json의 version, 기록의 questions_version — 없으면 1) 데이터만 본다.
 # 입력: .harness/metrics/decisions.jsonl(gate-commit.sh·review-status.sh) + reviews.jsonl(review-status.sh --done). 리뷰 ID로 연결한다.
 # 출력: ① 호출 현황(폴백 사유·지연·토큰) ② 규칙과 Jev 판단 차이 ③ 하향 안전성(하향 제안 커밋의 BLOCKER·MAJOR)
@@ -11,13 +13,27 @@
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
 
-WANT=""
-case ${1:-} in
-  "") ;;
-  --model) WANT=${2:-}; [[ -n $WANT ]] || die "--model <버전 ID>" ;;
-  *) sed -n '2,3p' "$0" >&2; exit 2 ;;
-esac
+WANT=""; SHARE=0
+while (( $# )); do
+  case $1 in
+    --model) WANT=${2:-}; [[ -n $WANT ]] || die "--model <버전 ID>"; shift ;;
+    --share) SHARE=1 ;;
+    *) sed -n '2,5p' "$0" >&2; exit 2 ;;
+  esac
+  shift
+done
 command -v jq >/dev/null || die "jq 없음 — metrics.sh는 jq가 필요하다"
+if (( SHARE )); then
+  # 리포트 본문은 같은 스크립트를 --share 없이 다시 돌려 얻고, 3절 끝의 리뷰 ID 목록(" — <ID, ...>")만 지운다
+  load_models
+  bv=${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}
+  echo '```text'
+  echo "환경: $(uname -s) · bash $bv · orch=$ORCH_BACKEND · decider=$DECIDER_PROVIDER/${DECIDER_MODE:-shadow}"
+  if [[ -n $WANT ]]; then "$BASH" "$0" --model "$WANT"; else "$BASH" "$0"; fi | sed -E '/^3\. 하향 안전성/ s/ — .*$//'
+  rc=${PIPESTATUS[0]}
+  echo '```'
+  exit "$rc"
+fi
 DEC="$HARNESS/metrics/decisions.jsonl"; REV="$HARNESS/metrics/reviews.jsonl"
 DISP="$HARNESS/metrics/dispatch.jsonl"; USE="$HARNESS/metrics/reviewer-usage.jsonl"
 [[ -s $DEC || -s $DISP ]] || { echo "기록 없음: .harness/metrics/ — dispatch.sh review가 기록을 남긴다(1~5절은 의사결정 레이어를 켰을 때)"; exit 0; }

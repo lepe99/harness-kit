@@ -5,7 +5,7 @@
 # 실행기(orch.d/_cli-run.sh)가 최종 응답을 <out>.tmp에 받아 정상 종료 + 내용 있음일 때만 <out>으로 옮긴다(원자적).
 #   claude/<model>  claude -p --permission-mode dontAsk(기본) --tools Read,Grep,Glob,Bash + 허용: Read·Grep·Glob·git diff/log/show
 #                   dontAsk = 미리 허용한 도구 외에는 묻지 않고 거부(비대화형 읽기 전용). plan도 허용
-#   codex/<model>   codex exec --sandbox read-only(기본) --output-last-message <out>.tmp  (읽기 명령 실행 가능)
+#   codex/<model>   codex exec --ephemeral --sandbox read-only(기본) --output-last-message <out>.tmp  (읽기 명령 실행 가능, 세션 미저장)
 #   antigravity/<model>  agy(Antigravity CLI, 별칭 슬롯 agy/<model>) --mode plan --sandbox + 설정으로 읽기 명령만 허용(_AGY_SETTINGS)
 #                   plan 모드 = 작업 폴더 쓰기·허용 목록 밖 명령을 비대화형에서 거부(기본 모드는 쓰기·명령이 실행되므로 쓰지 않는다).
 #                   프롬프트는 --input-format stream-json으로 표준 입력에 넘긴다(-p 텍스트 모드는 표준 입력을 읽지 않는다). jq 필요
@@ -84,7 +84,10 @@ orch_run() {
       if (( usage_on )); then argv+=(--output-format stream-json --verbose); how=claude-json; fi ;;
     codex)
       case $mode in read-only) ;; *) echo "cli: codex 모드 '$mode'는 허용하지 않음 (read-only)" >&2; return 1 ;; esac
-      argv=(codex exec)
+      # --ephemeral: 리뷰 대화(diff·읽은 소스 원문)를 ~/.codex/sessions에 남기지 않는다(claude의 --no-session-persistence 대응).
+      # 모델 입력은 바뀌지 않는다(v4.4.1 실측). --disable plugins 등·-c 'mcp_servers={}'는 검출 유지를 입증하지 못했거나
+      # config.toml의 MCP 서버를 막지 못해 넣지 않았다. 이 플래그를 모르는 구버전 codex CLI는 리뷰가 실패한다 — 필요 버전은 README "설치".
+      argv=(codex exec --ephemeral)
       [[ $model == default ]] || argv+=(-m "$model")
       argv+=(--sandbox read-only --output-last-message "$out.tmp")
       case $think in minimal|low|medium|high|xhigh) argv+=(-c "model_reasoning_effort=\"$think\""); think_used=1 ;; esac

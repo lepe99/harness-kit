@@ -1,0 +1,49 @@
+name: 실패 로그 추출 미적중
+description: check.sh·test.sh가 실패 원인 줄을 15줄 요약에 보여 주지 못한 사례를 알립니다
+title: "[추출 미적중] "
+labels: ["extract-errors"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        제보된 로그는 `tests/fixtures/logs/` 회귀 테스트 재료로 씁니다.
+        **비밀 값·토큰·사내 호스트·개인 경로는 가려 주세요**(예: `/home/me/work/acme` → `/path/to/proj`).
+  - type: input
+    id: tool
+    attributes:
+      label: 언어 · 빌드/테스트 도구 · 버전
+      placeholder: "예) Kotlin · Gradle 8.10 · JUnit 5"
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 단계
+      options:
+        - LINT (check.sh)
+        - ARCH (check.sh)
+        - TEST (test.sh)
+        - VERIFY (verify.sh)
+        - SMOKE (smoke.sh)
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: 최소 재현 로그 (10~30줄)
+      description: 원래 로그에서 원인 줄 앞뒤를 남기고 줄인 것
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 요약에 나왔어야 할 원인 줄 (1~2줄)
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 실제로 나온 요약 (선택)
+      render: text

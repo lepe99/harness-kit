@@ -3,6 +3,34 @@
 harness-kit의 변경 이력. 최신이 위. 현재 사용법은 [`README.md`](./README.md)에 있다.
 이 파일은 키트 안내문이라 프로젝트에 복사하지 않는다(`install.sh`의 제외 목록).
 
+## v4.4.1 — 2026-12-01 · codex 리뷰 세션 미저장 · 외부 스킬 연계 · 실측 제보
+codex·agy 리뷰어의 컨텍스트를 claude(v4.3)처럼 줄일 수 있는지 실측했다. 검출 유지를 입증한 것만 넣었고, 외부 스킬(맷 포콕 skills · pstack)은 실제 `SKILL.md` 본문을 확인해 하네스와 맞물리는 지점만 안내한다.
+
+**변경**
+- `codex` 리뷰어: `codex exec --ephemeral` — 리뷰 대화(diff·읽은 소스 원문, 리뷰 1건에 수백 KB)를 `~/.codex/sessions`에 남기지 않는다. 모델 입력은 바뀌지 않는다(켜고 끈 실행의 입력 토큰 동일). `codex-cli` 0.172.0에서 검증했고, 플래그를 모르는 구버전은 `unknown option`으로 실패한다 → `codex update`.
+- `scripts/doctor.sh` 7절 "외부 스킬"(감지만, 지우거나 설정을 바꾸지 않음):
+  - 하네스와 충돌하는 스킬(`poteto-mode`·`swarm`·`arena`·`setup-pstack`·`implement-spec`·`interrogate`, 본문으로 판별한 맷 포콕 `code-review`)을 경로와 함께 `[WARN]`.
+  - 검증 스킬(`.agents`·`.claude`·`.cursor/skills/verify-*`)이 있는데 `VERIFY_CMD`·`START_CMD`가 둘 다 비면 `[WARN]`.
+  - 리뷰어가 `codex`·`agy`이고 그 리뷰어가 읽는 전역 스킬이 20개 이상이면 `[WARN]`.
+  - 탐색: `~/.agents`·`~/.claude`·`$CODEX_HOME`·`~/.gemini/config`(agy 경로)의 `skills`, Claude 플러그인 캐시, 프로젝트 `.agents`·`.claude`·`.cursor/skills`.
+- `scripts/metrics.sh --share`: 리뷰 ID를 뺀 리포트 + 환경 한 줄(OS·bash·오케스트레이터·의사결정 레이어)을 ```` ```text ```` 블록으로 출력한다. 읽기 전용·네트워크 없음. `--model`과 함께 쓸 수 있다.
+
+**시험했으나 넣지 않음** (실제 프로젝트 저장소의 커밋 리뷰로 대조군과 같은 날 비교)
+- `--disable plugins/apps/browser_use/computer_use/hooks`: 짧은 프로브 입력 -14%였지만 실제 리뷰 입력은 줄지 않았고, 같은 커밋에서 대조군이 2/2 찾은 MAJOR를 0/3 놓쳤다. 표본이 작아 단정할 수는 없지만 검출 유지를 입증하지 못했다.
+- `-c 'mcp_servers={}'`: `-c`로 넣은 서버는 막지만 **`config.toml`에 등록된 MCP 서버는 막지 못한다**(설정 병합). 서버별 `-c mcp_servers.<이름>.enabled=false`는 동작하지만 전역 MCP 서버가 없는 환경에서 효과를 잴 수 없어 후보로 남긴다.
+- `--disable skill_search`·`--enable skip_host_skill_discovery`: 스킬 설명 주입에 효과 없음. `omit_skill_descriptions`는 효과가 있지만 개발 중 기능이라 넣지 않는다.
+- `agy`: `--disable-slash-commands`로는 스킬 목록(플러그인 포함)이 빠지지 않고, 스킬을 끄는 옵션이 없다. 설치 위치 안내로 대응한다.
+
+**문서**
+- README 레시피 "D. 외부 스킬과 함께 쓰기": 리뷰어별 스킬 설치 위치 실측표(더미 스킬 50개 기준 호출당 codex +3,221 · agy +3,806 토큰, `~/.claude/skills`는 둘 다 읽지 않음), 단계별 접점(설계 `grill-with-docs` → 명세 `to-spec` → 티켓 `to-tickets` → `tdd`, 검증 `create-verification-skill`, 교정 `correct`), 쓰지 않는 스킬과 이유, `MD_ALLOW_RE` 안내. 고급 옵션에 있던 외부 스킬 한 줄은 이 절로 옮겼다.
+- README "새 빈 프로젝트에서 시작할 때": 스킬을 함께 쓰는 시작 프롬프트.
+- README "설치": `codex` 리뷰어 검증 버전(0.172.0).
+- CONTRIBUTING "실측 제보": `metrics.sh --share` 공유와 실패 로그 추출 미적중 제보 방법.
+
+**키트 저장소**
+- `.github/ISSUE_TEMPLATE/`: "실측 지표 공유"·"실패 로그 추출 미적중" 이슈 템플릿(`.github`는 설치 시 복사하지 않음).
+- 테스트: `t_orch_cli`에 `--ephemeral` 1개, `t_doctor`에 외부 스킬 감지 14개(격리 `HOME`), `t_decider_jev`·`t_review_metrics`에 `--share` 13개.
+
 ## v4.4.0 — 2026-12-01 · Rust 실패 로그 추출 · 외부 코퍼스로 검증한 후보 정리
 공개 레포 4곳(TypeScript 2 · Python 1 · Rust 1, AI 공동 작성 커밋이 많은 프로젝트)과 그 CI 실패 로그로 v4.4 후보를 먼저 검증했다.
 채택 기준을 넘은 것만 넣었고, 두 후보는 시험 결과 넣지 않았다.
