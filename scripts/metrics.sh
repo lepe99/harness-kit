@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 의사결정 레이어 관측 리포트(읽기 전용): 섀도 기록을 보고 enforce로 바꿔도 되는지 판단한다.
 #   scripts/metrics.sh [--model <버전 ID>]   기본은 가장 최근에 답한 모델 버전
+#   2~5절은 그 모델 + 그 모델 기록의 가장 최근 질문 버전(gate-questions.json의 version, 기록의 questions_version — 없으면 1) 데이터만 본다.
 # 입력: .harness/metrics/decisions.jsonl(gate-commit.sh·review-status.sh) + reviews.jsonl(review-status.sh --done). 리뷰 ID로 연결한다.
 # 출력: ① 호출 현황(폴백 사유·지연·토큰) ② 규칙과 Jev 판단 차이 ③ 하향 안전성(하향 제안 커밋의 BLOCKER·MAJOR)
 #       ④ 승격 효과 ⑤ 질문별 애매(unsure) 비율. 리뷰어 쪽 절감 토큰은 추정하지 않는다(건수만).
@@ -34,13 +35,20 @@ jq -rn --slurpfile d <(lines "$DEC") --slurpfile r <(lines "$REV") \
   | ($ext | map(select(.model != null)) | sort_by(.ts)) as $withm
   | ($withm | map(.model) | reduce .[] as $m ([]; if index([$m]) then . else . + [$m] end)) as $models
   | (if $want != "" then $want elif ($withm | length) > 0 then $withm[-1].model else null end) as $cur
+  | ($withm | map(select(.model == $cur))) as $wcur   # 질문 버전은 보고 있는 모델의 기록 안에서 고른다(--model로 옛 모델을 볼 때)
+  | ($wcur | map(.questions_version // 1) | reduce .[] as $v ([]; if index([$v]) then . else . + [$v] end)) as $qvs
+  | (if ($wcur | length) > 0 then ($wcur[-1].questions_version // 1) else 1 end) as $curq
   | (reduce $r[] as $x ({}; . + {($x.id): $x})) as $rev
-  | ($ext | map(select(.model == $cur and .fallback == false))) as $c
+  | ($ext | map(select(.model == $cur and .fallback == false and (.questions_version // 1) == $curq))) as $c
   | (reduce $c[] as $x ({}; if $x.id != null then . + {($x.id): $x} else . end) | [.[]]) as $byid
-  | [ "의사결정 레이어 리포트 (모델: \($cur // "없음"))",
+  | [ "의사결정 레이어 리포트 (모델: \($cur // "없음"), 질문 버전: \($curq))",
       (if ($models | length) > 1 then
          ($withm | map(select(.model == $models[-1]))[0].ts | todate[0:10]) as $since
          | "!! 모델 버전 변경 감지: \($models | join(" → ")) (\($since)부터 \($models[-1])) — enforce 판단은 현재 버전 데이터로"
+       else empty end),
+      (if ($qvs | length) > 1 then
+         ($wcur | map(select((.questions_version // 1) == $curq))[0].ts | todate[0:10]) as $since
+         | "!! 질문 버전 변경 감지: \($qvs | map(tostring) | join(" → ")) (\($since)부터 \($curq)) — 2~5절은 현재 질문 버전 데이터로"
        else empty end),
       "",
       "1. 호출 현황 (외부 판단을 시도한 기록 \($ext | length)건, 규칙만 \(($rows | length) - ($ext | length))건)",

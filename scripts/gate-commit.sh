@@ -18,6 +18,7 @@
 #                 / enforce = 후보 전체(하향·스모크 생략 포함)를 반영
 #   어느 쪽이든 privileged → high, 계약 → 최소 medium, 코드 변경 → 최소 low 하한은 마지막에 다시 적용한다.
 # 매 호출 결과를 .harness/metrics/decisions.jsonl에 덧붙인다(gitignore). GATE_NO_LOG=1이면 기록하지 않는다.
+#   questions_version = gate-questions.json의 version(없으면 1). metrics.sh는 최신 질문 버전 데이터로 2~5절을 집계한다.
 #   HARNESS_REVIEW_ID(dispatch.sh가 넘김)는 기록의 id가 되어 리뷰 결과(reviews.jsonl)와 연결된다.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
@@ -91,6 +92,12 @@ HAS_CODE=false; [[ -n $code_files ]] && HAS_CODE=true
 
 PROVIDER=none; FALLBACK=false; dec=""; D_REASON="rules"
 QFILE="$ROOT/scripts/gate-questions.json"
+# 질문 버전(gate-questions.json 최상위 "version", 없으면 1): 기록에 남겨 metrics.sh가 문구가 바뀐 전후를 섞지 않게 한다(jq 없이 읽는다)
+QV=1
+if [[ -f $QFILE ]]; then
+  _qv=$(LC_ALL=C awk 'match($0, /^[[:space:]]*"version"[[:space:]]*:[[:space:]]*[0-9]+/) { s = substr($0, RSTART, RLENGTH); sub(/.*:[[:space:]]*/, "", s); print s; exit }' "$QFILE" 2>/dev/null || true)
+  [[ $_qv =~ ^[0-9]+$ ]] && QV=$_qv
+fi
 # 의사결정 레이어 (옵션): 테스트·CI가 아닌 코드 변경이 있을 때만 묻는다(문서·테스트·CI만이면 규칙대로)
 if [[ $DECIDER_PROVIDER != none && -n $prod_files ]] && command -v jq >/dev/null; then
   if [[ ! -f $QFILE ]]; then
@@ -170,8 +177,8 @@ smoke_skip=false; [[ $R_SMOKE == true && $C_SMOKE == false ]] && smoke_skip=true
 disagree=false; [[ $dir != none || $smoke_skip == true ]] && disagree=true
 id_json=null; [[ -n ${HARNESS_REVIEW_ID:-} ]] && id_json=$(json_str "$HARNESS_REVIEW_ID")
 mkdir -p "$HARNESS/metrics" 2>/dev/null && \
-  printf '{"kind":"commit_review_routing","ts":%s,"id":%s,"range":%s,"range_sha":%s,"lines":%s,"files":%s,"provider":"%s","mode":"%s","model":%s,"fallback":%s,"reason":%s,"signals":%s,"rule":{"review_tier":"%s","run_smoke":%s},"candidate":{"review_tier":"%s","run_smoke":%s},"final":{"review_tier":"%s","run_smoke":%s},"disagree":%s,"tier_direction":"%s","smoke_skip":%s,"latency_ms":%s,"usage":%s,"result":%s}\n' \
-    "$(date +%s)" "$id_json" "$(json_str "$RANGE")" "$(json_str "$range_sha")" "$total" "$nfiles" "$PROVIDER" "$DECIDER_MODE" \
+  printf '{"kind":"commit_review_routing","ts":%s,"id":%s,"range":%s,"range_sha":%s,"lines":%s,"files":%s,"provider":"%s","mode":"%s","questions_version":%s,"model":%s,"fallback":%s,"reason":%s,"signals":%s,"rule":{"review_tier":"%s","run_smoke":%s},"candidate":{"review_tier":"%s","run_smoke":%s},"final":{"review_tier":"%s","run_smoke":%s},"disagree":%s,"tier_direction":"%s","smoke_skip":%s,"latency_ms":%s,"usage":%s,"result":%s}\n' \
+    "$(date +%s)" "$id_json" "$(json_str "$RANGE")" "$(json_str "$range_sha")" "$total" "$nfiles" "$PROVIDER" "$DECIDER_MODE" "$QV" \
     "$MODEL_JSON" "$FALLBACK" "$(json_str "$D_REASON")" "$SIG_JSON" "$R_TIER" "$R_SMOKE" "$C_TIER" "$C_SMOKE" "$TIER" "$SMOKE" \
     "$disagree" "$dir" "$smoke_skip" "${LAT:-0}" "$USAGE_JSON" "$RESULT" \
     >>"$HARNESS/metrics/decisions.jsonl" 2>/dev/null || true

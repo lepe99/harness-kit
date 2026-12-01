@@ -72,7 +72,11 @@ orch_run() {
   case $provider in
     claude)
       case $mode in dontAsk|plan) ;; *) echo "cli: claude 모드 '$mode'는 허용하지 않음 (dontAsk | plan)" >&2; return 1 ;; esac
-      argv=(claude -p)
+      # 리뷰어가 쓰지 않는 사용자 전역 스킬·슬래시 커맨드·MCP 서버를 싣지 않는다(v4.3 실측: 스킬 목록이 2번째 호출부터
+      # 매 턴 ~11.6만 토큰 → 리뷰 3건 입력 -80%, 비용 -76%). 프로젝트 CLAUDE.md·.claude/settings.json(deny)은 그대로 읽는다.
+      # 이 플래그를 모르는 구버전 claude CLI는 리뷰가 실패한다 — 필요 버전은 README "설치".
+      argv=(claude -p --disable-slash-commands --strict-mcp-config --mcp-config '{"mcpServers":{}}'
+            --no-session-persistence --no-chrome)
       [[ $model == default ]] || argv+=(--model "$model")
       argv+=(--permission-mode "$mode" --tools "Read,Grep,Glob,Bash"
             --allowedTools "Read" "Grep" "Glob" "Bash(git diff:*)" "Bash(git log:*)" "Bash(git show:*)")

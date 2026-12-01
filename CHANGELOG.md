@@ -3,6 +3,40 @@
 harness-kit의 변경 이력. 최신이 위. 현재 사용법은 [`README.md`](./README.md)에 있다.
 이 파일은 키트 안내문이라 프로젝트에 복사하지 않는다(`install.sh`의 제외 목록).
 
+## v4.3.0 — 2026-12-01 · claude 리뷰어 컨텍스트 축소 · 질문 버전 · enforce 기준 현실화 · javac 설명 줄
+claude 리뷰어 1회 입력이 85만~130만 토큰이던 원인은 diff가 아니라 기본 컨텍스트였다. 실측(`claude 2.1.332`, `stream-json`)에서
+리뷰어가 쓰지 않는 사용자 전역 스킬·슬래시 커맨드 목록이 첫 호출 직후 비동기로 붙어(`commands_changed`) **2번째 호출부터 매 턴 ~11.6만 토큰**을 더했다.
+
+**변경**
+- `cli` 어댑터 claude 리뷰어: `--disable-slash-commands --strict-mcp-config --mcp-config '{"mcpServers":{}}' --no-session-persistence --no-chrome`.
+  프로젝트 `CLAUDE.md`·`.claude/settings.json`(deny)은 그대로 읽는다(카나리 문구 출력·`.env` Read 거부로 확인).
+- 실측(bitground 리뷰 3건, v4.2.1 32KB 기준선 대비): 입력 합계 3,760,615 → 736,891(**-80%**), 비용 $5.18 → $1.23(**-76%**), 턴당 입력 -66~-81%, 판정 `FIX_REQUIRED` 3/3·MAJOR 9 → 9, 모델 불변.
+  **절감 폭은 사용자의 전역 스킬·MCP·플러그인 설정 크기에 비례한다.**
+- 검토 후 제외: `--setting-sources project`(추가 절감 ~1%, 사용자 `model`·`env`·`apiKeyHelper`까지 건너뜀), `--safe-mode`(프로젝트 `CLAUDE.md`를 읽지 않음), `--bare`(OAuth 미사용 → 구독 환경 실행 불가).
+
+**질문 버전 추적**
+- `gate-questions.json`에 최상위 `"version": 1`. `gate-commit.sh`가 `decisions.jsonl`에 `questions_version`을 남긴다(jq 없이 읽음, 없으면 1).
+- `metrics.sh`: 모델 버전과 나란히 질문 버전 변경을 감지해 `!! 질문 버전 변경 감지`를 출력하고, 2~5절은 현재 모델 + 현재 질문 버전 기록만 집계한다. `questions_version`이 없는 옛 기록은 1로 본다(jq 1.5 호환).
+- 질문 문구는 바꾸지 않았다(버전 1 유지 → 기존 누적치 그대로). 정제안(v2: `changes_input_validation`·`changes_shared_state` false 기준에 적용 경계 한 문장)을
+  bitground 194커밋 홀수(분석)/짝수(평가) 분할로 실측했으나 평가용 2회 평균이 합격 기준에 못 미쳐 보류했다:
+  `input_validation` 17.9% → 15.5%(-2.4%p, 실행 간 잡음 수준), `shared_state` 26.6% → 20.7%(-5.9%p, 목표 15% 미만 미달). 부작용 가드는 모두 통과.
+
+**`enforce` 전환 기준 현실화 (README "의사결정 레이어")**
+- 194커밋 실측에서 하향 제안은 약 1~1.5%라 예전 기준(하향 15건)은 1,000커밋 이상이 필요해 사실상 도달할 수 없었다.
+- `escalate`를 장기 권장 운영 모드로 명시. `enforce`는 현재 모델·질문 버전에서 하향 제안 5건 이상 리뷰 완료·BLOCKER·MAJOR 0건 + 표본 수동 확인 + 폴백률 5% 미만 + 지연 p95 ≤ `DECIDER_TIMEOUT_SEC / 2`일 때만. 5건에 약 330~500커밋이 필요하다고 함께 적었다.
+
+**`extract_errors`: javac 설명 줄**
+- 1순위 오류 줄 다음 4줄(빈 줄 제외) 안의 들여쓴 진단 설명 줄(`symbol:`·`location:`·`required:`·`found:`·`reason:`·`where:`·`note:`)을 최대 2줄까지 그 오류에 붙이고, 오류 줄을 채택한 직후 2·3순위보다 먼저 예산을 잡는다. 출력은 원래 줄 순서.
+- javac는 오류 → 소스 줄 → 캐럿 줄 → `symbol:` 순이라 "바로 다음 줄"만 보면 붙지 않는다. 소스·캐럿 줄은 예산 절약을 위해 뽑지 않는다. bitground 트랙 D에서 `cannot find symbol`의 `symbol: method …` 줄이 빠지던 문제.
+
+**호환**
+- `claude` CLI 2.1.332 이상(실측 검증 버전). 2.1.274 미만은 빈 `--mcp-config` + `--strict-mcp-config`에서 첫 턴이 `MCP_TIMEOUT`까지 지연되고, 2.1.274~2.1.331은 플래그 지원을 확인하지 않았다. 플래그를 모르는 구버전은 리뷰가 `unknown option`으로 실패한다 → `claude update`. 버전 감지·폴백은 넣지 않았다.
+
+**키트 저장소**
+- `tests/smoke-kit.sh` `t_orch_cli`: 컨텍스트 축소 플래그 5종과 `--mcp-config` 값 순서.
+- `tests/smoke-kit.sh` `t_decider_jev`: `questions_version` 기록, 필드 없는 옛 기록 = 1, 버전 변경 감지·현재 버전만 집계.
+- `tests/smoke-kit.sh` `t_extract_errors`: javac `symbol:`·`location:`이 오류 줄 바로 아래, 예산 4줄에서도 경고보다 우선, 탐색 창 밖은 붙이지 않음.
+
 ## v4.2.2 — 2026-12-01 · agy 리뷰어 완주율
 bitground 실전 검증(트랙 A)에서 agy 리뷰가 허용 목록 밖 `find`를 쓰다 거부되어 빈 응답으로 끝났다(`grep`을 허용한 뒤에도 다른 명령으로 재발).
 모델이 고를 읽기 명령을 모두 허용 목록에 넣을 수는 없어 두 겹으로 막는다.

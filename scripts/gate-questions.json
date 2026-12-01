@@ -1,5 +1,6 @@
 {
-  "_comment": "scripts/gate-commit.sh가 의사결정 레이어(DECIDER_PROVIDER != none)에 묻는 판단 질문. 리뷰 강도·스모크 결정은 gate-commit.sh의 진리표가 한다. 문구는 scripts/decide.sh --probe의 한국어·영어 비교 결과로 고친다. 개별 실패 사례에 맞춰 기준 문구를 늘리지 말고, 자주 애매하면(0.3~0.7) 질문을 쪼갠다. 오류 처리는 예외 처리·입력 검증 두 질문으로 나눴다(한 질문에 'or'로 묶으면 애매 비율이 높았다). 진리표는 둘 중 하나라도 yes면 오류 처리 yes로 본다.",
+  "_comment": "scripts/gate-commit.sh가 의사결정 레이어(DECIDER_PROVIDER != none)에 묻는 판단 질문. 리뷰 강도·스모크 결정은 gate-commit.sh의 진리표가 한다. 문구는 scripts/decide.sh --probe의 한국어·영어 비교 결과로 고친다. 개별 실패 사례에 맞춰 기준 문구를 늘리지 말고, 자주 애매하면(0.3~0.7) 질문을 쪼갠다. 오류 처리는 예외 처리·입력 검증 두 질문으로 나눴다(한 질문에 'or'로 묶으면 애매 비율이 높았다). 진리표는 둘 중 하나라도 yes면 오류 처리 yes로 본다. 문구를 바꾸면 version을 올린다(decisions.jsonl에 questions_version으로 남고, metrics.sh가 최신 버전 데이터로 집계한다).",
+  "version": 1,
   "smoke_skip_max": 0.1,
   "questions": [
     {

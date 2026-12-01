@@ -371,6 +371,11 @@ EOF
   (cd "$p" && PATH="$P2" HK_ARGV="$argv" ROLE_TASK="claude/default:high" scripts/dispatch.sh task T3 "요약" >/dev/null 2>&1)
   wait_file "$argv"; lacks_line "cli: claude/default → --model 생략" "$argv" "--model"
   has "cli: claude dontAsk 모드" "$(cat "$argv" 2>/dev/null)" "dontAsk"
+  # v4.3: 전역 스킬·MCP를 싣지 않는 컨텍스트 축소 플래그 (MCP 설정은 인라인 빈 JSON 한 인자로)
+  local f; for f in --disable-slash-commands --strict-mcp-config --no-session-persistence --no-chrome '{"mcpServers":{}}'; do
+    check "cli: claude 컨텍스트 축소 플래그 $f" grep -qxF -- "$f" "$argv"
+  done
+  has "cli: claude --mcp-config 값 순서" "$(tr '\n' ' ' <"$argv" 2>/dev/null)" ' --mcp-config {"mcpServers":{}} '
   check "cli: claude 결과 파일 생성" wait_file "$p/.harness/reviews/T3.md"
 
   # 실패 모드: CLI가 0으로 끝나지만 판정 줄 없이 오류·한도 메시지만 낸다 → 결과로 저장하지 않고 !!로 알린다
@@ -590,6 +595,7 @@ t_decider_jev() {
   check "요청: state에 range 없음, known_facts 있음" jq -e '(.state | has("range") | not) and (.state.known_facts | type == "object")' "$mock/req-1.json"
   lacks "요청: TypeSafe-Danger-Zone 헤더 없음" "$(cat "$mock/hdr-1.txt")" "TypeSafe-Danger-Zone"
   has "jev: decisions.jsonl에 model 기록" "$(last_dec)" '"model":"'
+  has "jev: decisions.jsonl에 질문 버전 기록(gate-questions.json version)" "$(last_dec)" '"questions_version":1,'
   # 테스트 파일은 발췌에서 빼고 경로만 알린다. 테스트만 바뀌면 묻지 않는다
   echo 'export const keep = 1;' >>"$p/src/a.js"; mkdir -p "$p/src/test"; echo 'const TESTONLYMARK = 1;' >"$p/src/test/a.test.js"; commit_all "$p" mixed
   jev scripts/gate-commit.sh HEAD~1..HEAD >/dev/null 2>&1
@@ -706,6 +712,20 @@ EOF
   has "reviews.jsonl: range_sha 기록" "$(grep '"id":"J1"' "$p/.harness/metrics/reviews.jsonl")" "\"range_sha\":\"$s1\""
   out=$(cd "$p" && scripts/metrics.sh 2>&1); check "metrics.sh exit 0" test $? -eq 0
   has "metrics.sh: 리뷰 완료 2건 집계" "$out" "리뷰 완료 전체 0% (2건)"
+  has "metrics.sh: 질문 버전 표시" "$out" "질문 버전: 1)"
+  # 질문 버전(v4.3): 필드가 없는 옛 기록은 1로 본다. 버전이 바뀌면 알리고 2~5절은 최신 버전 기록만 집계한다
+  local d="$p/.harness/metrics/decisions.jsonl"
+  grep '"kind":"commit_review_routing"' "$d" | tail -1 | jq -c 'del(.questions_version) | .ts = 1 | .id = null' >>"$d"
+  out=$(cd "$p" && scripts/metrics.sh 2>&1)
+  lacks "metrics.sh: questions_version 없는 옛 기록은 1 → 변경 감지 없음" "$out" "질문 버전 변경 감지"
+  sed 's/"version": 1,/"version": 2,/' "$p/scripts/gate-questions.json" >"$TMP/q2.json" && cp "$TMP/q2.json" "$p/scripts/gate-questions.json"
+  code_commit "$p" src/qv.js 2; resp "$LOW"; jev scripts/gate-commit.sh HEAD~1..HEAD >/dev/null 2>&1
+  has "gate-commit: 질문 버전 2 기록" "$(last_dec)" '"questions_version":2,'
+  out=$(cd "$p" && scripts/metrics.sh 2>&1)
+  has "metrics.sh: 질문 버전 변경 감지" "$out" "!! 질문 버전 변경 감지: 1 → 2"
+  has "metrics.sh: 2~5절은 현재 질문 버전 기록만(1건)" "$out" ", 성공 1건)"
+  has "metrics.sh: 헤더에 현재 질문 버전" "$out" "질문 버전: 2)"
+  sed 's/"version": 2,/"version": 1,/' "$TMP/q2.json" >"$p/scripts/gate-questions.json"   # 이후 검사는 원래 질문 파일로
 
   # 7. 장애 폴백
   echo '{"detail":"questions.q: unknown type"}' >"$mock/response.json"; echo 400 >"$mock/status"
@@ -756,6 +776,21 @@ t_extract_errors() {
   a=$(line_of "$out" "OrderService.java:42"); b=$(line_of "$out" "FAILURE: Build failed")
   check "Gradle: 원문 줄 순서 유지(:42 → FAILURE)" test "$a" -gt 0 -a "$a" -lt "$b"
   check "Gradle: 15줄 이하 ($(nlines "$out"))" test "$(nlines "$out")" -le 15
+  # v4.3: javac 설명 줄(소스·캐럿 줄 뒤의 symbol:·location:)을 오류 줄 바로 아래에 붙인다
+  has "Gradle: javac symbol: 설명 줄" "$out" "  symbol:   method findAllByStatus(Status)"
+  has "Gradle: javac location: 설명 줄" "$out" "  location: variable repository of type OrderRepository"
+  a=$(line_of "$out" "OrderService.java:42"); b=$(line_of "$out" "  symbol:"); local c; c=$(line_of "$out" "  location:")
+  check "Gradle: 설명 줄이 오류 줄 바로 아래 순서대로" test "$b" -eq $((a + 1)) -a "$c" -eq $((a + 2))
+  lacks "Gradle: 소스·캐럿 줄은 뽑지 않음" "$out" "return repository.findAllByStatus"
+  out=$(cd "$p" && bash -c 'source scripts/lib.sh; extract_errors "$1" 4' _ "$L/gradle-javac.log")
+  has "예산 4줄: 설명 줄이 다른 1순위·경고 줄보다 먼저(symbol:)" "$out" "  symbol:"
+  has "예산 4줄: 설명 줄이 다른 1순위·경고 줄보다 먼저(location:)" "$out" "  location:"
+  lacks "예산 4줄: 경고 줄은 밀려남" "$out" "warning: [deprecation]"
+  printf '%s\n' 'A.java:1: error: far' '  src a' '  src b' '  src c' '  src d' '  symbol:   too far' >"$TMP/far.log"
+  out=$(ee "$TMP/far.log"); lacks "탐색 창(4줄) 밖 설명 줄은 붙이지 않음" "$out" "too far"
+  printf '%s\n' 'A.java:1: error: one' 'B.java:2: error: two' '  symbol:   belongs to two' >"$TMP/two.log"
+  out=$(ee "$TMP/two.log"); a=$(line_of "$out" "B.java:2"); b=$(line_of "$out" "belongs to two")
+  check "다음 오류 줄이 나오면 그 오류에 붙음" test "$b" -eq $((a + 1))
 
   out=$(ee "$L/tsc.log")
   has "tsc: TS2322" "$out" "error TS2322"; has "tsc: TS7006" "$out" "error TS7006"

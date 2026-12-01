@@ -1,7 +1,7 @@
 # harness-kit
 
 > **Claude Code · Codex · Antigravity CLI(agy)로 실제 프로젝트를 개발할 때 쓰는 경량 운영 하네스**  
-> 버전 **v4.2.2** (2026-12-01) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`examples/`](./examples/) · [MIT](./LICENSE)
+> 버전 **v4.3.0** (2026-12-01) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`examples/`](./examples/) · [MIT](./LICENSE)
 
 별도 서버나 프레임워크 없이, **짧은 규칙 파일(111줄)과 쉘 스크립트**를 프로젝트에 복사해 바로 씁니다.  
 핵심 목표는 세 가지입니다. **토큰은 아끼고, 시크릿은 지키고, 에이전트가 짠 코드의 품질을 기계적으로 끌어올리는 것.**
@@ -68,7 +68,8 @@ AI 코딩 에이전트로 작은 예제가 아니라 **실제 프로젝트**를 
 ## 설치
 
 **필요 환경**: macOS(기본 Bash 3.2) · Linux · Windows(WSL) / `git`, `bash`, `curl`, `rsync`  
-*(외부 오케스트레이터 · API 키 · `jq` 없이 코어 전체가 바로 동작합니다.)*
+*(외부 오케스트레이터 · API 키 · `jq` 없이 코어 전체가 바로 동작합니다.)*  
+**교차 리뷰어로 `claude` CLI를 쓸 때**: **2.1.332 이상**을 씁니다(실측으로 검증한 버전. 2.1.274 미만은 빈 MCP 설정에서 첫 턴이 지연되는 CLI 버그가 있고, 그 사이 버전은 리뷰어 플래그 지원을 확인하지 않았습니다). 리뷰가 `unknown option`으로 실패하면 `claude update`로 올립니다.
 
 ```bash
 # 키트는 프로젝트 밖 한 곳(~/.cache/harness-kit)에 받아 둔다. 두 번째부터는 최신으로 갱신만 한다
@@ -366,6 +367,8 @@ ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 리뷰
 ## 오케스트레이터 어댑터 (`ORCH_BACKEND`)
 기본값 `cli`는 외부 도구 없이 벤더 CLI를 **읽기 전용 백그라운드 프로세스**로 띄웁니다(전체 권한·bypass 모드 금지).
 - `claude/<model>`: `claude -p --permission-mode dontAsk --tools Read,Grep,Glob,Bash` (Read·Grep·Glob·git 조회만 허용)
+  - 리뷰어가 쓰지 않는 사용자 전역 스킬·슬래시 커맨드·MCP 서버를 싣지 않습니다(`--disable-slash-commands --strict-mcp-config --mcp-config '{"mcpServers":{}}' --no-session-persistence --no-chrome`). 프로젝트 `CLAUDE.md`·`.claude/settings.json`(deny)은 그대로 읽습니다.
+  - 실측(v4.3, 리뷰 3건): 스킬 목록이 2번째 호출부터 매 턴 ~11.6만 토큰을 더하던 것이 빠져 입력 -80%, 비용 -76%, 판정·MAJOR 수 유지. **절감 폭은 사용자의 전역 스킬·MCP·플러그인 설정 크기에 비례합니다.**
 - `codex/<model>`: `codex exec --sandbox read-only --output-last-message <ID>.md.tmp`
 - `antigravity/<model>`(별칭 `agy/<model>`): `agy --mode plan --sandbox` + `--settings`로 읽기 명령(`git diff/log/show`·`grep`·`ls`·`cat`·`head`·`tail`·`wc`)만 허용(agy는 거부를 당하면 빈 응답으로 끝나므로 리뷰에 필요한 읽기 명령을 함께 허용하고, 프롬프트에 쓸 수 있는 수단(허용 명령·내장 읽기 도구)을 적으며, 그래도 거부 뒤 판정 없이 끝나면 같은 대화로 1회 재요청), 프롬프트는 `--input-format stream-json`으로 표준 입력에 넘깁니다(jq 필요). plan 모드여야 작업 폴더 쓰기·목록 밖 명령이 비대화형에서 거부됩니다(기본 모드는 실행되므로 쓰지 않습니다). 모델이 claude·gpt면 교차 검증 벤더도 그쪽으로 봅니다.
 - `gemini/<model>`: Gemini CLI가 deprecated되어 **지원 종료**했습니다. `antigravity/<model>`로 바꿉니다(`MAIN_VENDOR="gemini"`는 `antigravity`로 간주).
@@ -416,9 +419,13 @@ ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 리뷰
   시크릿 파일에 `DECIDER_API_KEY=<TypeSafe API 키>`를 넣고 `scripts/decide.sh --probe`로 확인합니다. (Vercel·ngrok·OpenRouter 게이트웨이는 해당 URL 사용, 미검증. `custom`은 범용 엔드포인트용.)
 - **모드(`DECIDER_MODE`)**:
   - `shadow`(기본): 기록만, 실제 실행은 규칙대로
-  - `escalate`(권장 운영): 상향·계약만 반영, 하향·스모크 생략은 기록만(작은 고위험 커밋 포착, 리뷰어 토큰 소폭 증가)
-  - `enforce`: 하향·스모크 생략까지 반영(현재 모델 버전 기준 하향 제안 15건+ BLOCKER·MAJOR 0건 & 지연 p95 ≤ `DECIDER_TIMEOUT_SEC / 2` 확인 후 전환)
+  - `escalate`(**장기 권장 운영 모드**): 상향·계약만 반영, 하향·스모크 생략은 기록만(작은 고위험 커밋 포착, 리뷰어 토큰 소폭 증가). shadow로 기록을 조금 모은 뒤 여기로 옮겨 계속 쓰는 것을 권장합니다.
+  - `enforce`: 하향·스모크 생략까지 반영. 아래를 **모두** `scripts/metrics.sh`로 확인한 뒤에만 전환합니다.
+    - 현재 모델·질문 버전에서 하향 제안 **5건 이상**이 리뷰 완료되었고 그중 BLOCKER·MAJOR **0건**(3절) + 하향 커밋 표본을 사람이 직접 확인
+    - 폴백률 **5% 미만**(1절), 지연 p95 ≤ `DECIDER_TIMEOUT_SEC / 2`(1절)
+    - 하향 제안은 드뭅니다(공개 저장소 194커밋 실측 약 1~1.5%). 5건이 모이려면 **약 330~500커밋**이 필요하고, 모델·질문 버전이 바뀌면 처음부터 다시 셉니다. 그 전까지는 `escalate`로 운영합니다.
 - **관측**: `review-status.sh --done`이 `reviews.jsonl`에 결과를 남기고, `scripts/metrics.sh`가 ID로 대조해 하향 안전성·승격 효과·질문별 애매 비율을 보여 줍니다. (공개 저장소 194커밋 실측: 승격 약 20%, 하향 약 1%.)
+  - **질문 버전**: `gate-questions.json`의 `version`이 기록마다 `questions_version`으로 남습니다(없던 옛 기록은 1). 모델 버전처럼 바뀌면 `!! 질문 버전 변경 감지`로 알리고 2~5절은 **현재 모델 + 현재 질문 버전** 기록만 집계합니다. 질문 문구를 고치면 `version`을 올리세요(그 시점부터 2~5절 누적치가 다시 쌓입니다).
 - **레닥션·보존·폴백**: 전송 전 모든 문자열에서 시크릿 값(8자 이상)·`DECIDER_API_KEY`·`REDACT_RE`를 `[REDACTED]`로 치환하고 사후 검사합니다(실패 시 전송 중단·규칙 폴백). TypeSafe는 고객 요청으로 학습하지 않지만 ZDR은 엔터프라이즈 전용입니다([Legal](https://docs.typesafe.ai/legal.md)). 비용은 입력 `$0.042/Mtok`·출력 무료(2026-11 기준). 타임아웃·오류 시 규칙 폴백(`--fail-closed`면 exit 1).
 
 </details>
