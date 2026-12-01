@@ -3,6 +3,11 @@
 harness-kit의 변경 이력. 최신이 위. 현재 사용법은 [`README.md`](./README.md)에 있다.
 이 파일은 키트 안내문이라 프로젝트에 복사하지 않는다(`install.sh`의 제외 목록).
 
+## 미릴리스
+
+**문서 수정**
+- 검증 스킬 경로 통일: `AGENTS.md` 0절 예시를 `.agents/skills/verify-<app>/` → `.claude/skills/verify-<app>/`로 바꿔 `guides/skills.md`(메인이 Claude일 때의 권장 위치)와 맞췄다. 메인이 codex·agy면 `.agents/skills/verify-<app>/`를 쓴다고 가이드에 적었다.
+
 ## v4.4.2 — 2026-12-01 · 설정 도우미 · 문제 해결 가이드 · 버전 표시 · 백업 통합 · README 개편
 처음 쓰는 사람이 설치·구조 이해·모델/오케스트레이터 설정을 짧게 끝내고, 운영 중 문제를 에이전트가 안전하게 스스로 풀 수 있게 했다. 상시 로드 문서(111줄)는 그대로다.
 

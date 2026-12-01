@@ -16,7 +16,7 @@
 | 비밀값 | `../.secrets/<repo>.env` (양식 `.env.example`) — 저장소 밖. 규칙은 4절 |
 | 용어집 (선택) | `<GLOSSARY.md>` |
 | 설계 결정 (선택) | `<docs/adr/>` |
-| Feature Map·검증 (선택) | `<.agents/skills/verify-<app>/ 또는 scripts/smoke.d/>` |
+| Feature Map·검증 (선택) | `<.claude/skills/verify-<app>/ 또는 scripts/smoke.d/>` |
 
 ## 1. 명세 요약
 구현 파일 위치는 적지 않는다. 요구사항이 10건을 넘으면 표를 늘리지 않고 0절 명세 경로만 둔다.

@@ -58,7 +58,7 @@ cp -R /tmp/cursor-plugins/pstack/skills/{blast-radius,correct,create-verificatio
 | 태스크 분해 | `to-tickets` (맷 포콕) | `.scratch/<기능>/issues/NN-*.md` (티켓당 1파일, 수직 슬라이스) | `.harness/NEXT.md` 진행 순서에 티켓 파일 경로를 한 줄씩 |
 | 구현 | `tdd` (맷 포콕 또는 pstack 중 **하나만**) | 태스크 안 | `scripts/check.sh` → 커밋 → `dispatch.sh review`. `loop-guard`는 2회 실패를 TDD 정상 흐름으로 봅니다 |
 | 위험한 변경 전 | `blast-radius` (pstack) | 커밋 전 1회 영향 점검 | 큰 변경에 권하는 `arena`(여러 모델 병렬) 단계는 건너뜁니다 |
-| 검증 구축 | `create-verification-skill` (pstack) | 기본 `.cursor/skills/verify-<app>/` → **`.claude/skills/verify-<app>/`에 만들라고 지시** | 스킬이 만든 일괄 실행 스크립트(Launch→Drive→Evidence→Cleanup)를 `VERIFY_CMD`에 연결하고 증거는 `$VERIFY_OUT`에 쓰게 합니다. 일괄 스크립트가 없으면 `scripts/smoke.d/`로 옮깁니다 |
+| 검증 구축 | `create-verification-skill` (pstack) | 기본 `.cursor/skills/verify-<app>/` → **`.claude/skills/verify-<app>/`에 만들라고 지시** (메인이 codex·agy면 `.agents/skills/verify-<app>/`) | 스킬이 만든 일괄 실행 스크립트(Launch→Drive→Evidence→Cleanup)를 `VERIFY_CMD`에 연결하고 증거는 `$VERIFY_OUT`에 쓰게 합니다. 일괄 스크립트가 없으면 `scripts/smoke.d/`로 옮깁니다 |
 | 교정 승격 | `correct` (pstack) | 반복 실수 → 구조·타입·린트 | 규칙 표는 `AGENTS.md`가 아닌 `docs/`에 두라고 지시합니다(150줄 원칙). 외부 위임은 `dispatch.sh task LESSON` |
 | PR 직전 | (외부 스킬 없음) | — | `dispatch.sh task NOCOMMENT` 목록 → 메인이 적용 |
 
