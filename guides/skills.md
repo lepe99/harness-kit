@@ -28,7 +28,7 @@
 
 ## 2. 필요한 스킬만 골라 설치하기
 
-플러그인 통째 설치(`claude plugin install …`·`codex plugin add …`)는 아래 4절의 "쓰지 않는 스킬"까지 함께 깔려 `doctor.sh`가 충돌 경고를 냅니다. 필요한 폴더만 복사합니다.
+플러그인 통째 설치(`claude plugin install …`·`codex plugin add …`)는 아래 6절의 "쓰지 않는 스킬"까지 함께 깔려 `doctor.sh`가 충돌 경고를 냅니다. 필요한 폴더만 복사합니다.
 두 저장소 모두 스킬 하나 = 폴더 하나(`SKILL.md` + 부속 파일)라 폴더째 옮기면 됩니다.
 
 ```bash

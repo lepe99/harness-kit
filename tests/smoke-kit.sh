@@ -518,6 +518,13 @@ t_configure() {
   has "configure: claude minimal thinking 경고" "$out" "minimal thinking 미지원"
   out=$(cd "$p" && scripts/configure.sh --main claude --review claude/default:medium --no-doctor 2>&1)
   has "configure: 같은 벤더 리뷰 경고" "$out" "교차 검증이 아님"
+  # 환경변수 우선 경고는 ORCH_BACKEND=paseo에서도 출력되어야 한다(cli 조기 반환 회귀)
+  out=$(cd "$p" && ROLE_REVIEW="codex/default" scripts/configure.sh --orch paseo --review codex/default:high --no-doctor 2>&1)
+  has "configure: paseo에서도 환경변수 우선 경고" "$out" "환경변수 ROLE_REVIEW 가 설정돼 있어"
+  # 빈 리뷰 슬롯일 때 --show 포맷
+  out=$(cd "$p" && ROLE_REVIEW="" ROLE_REVIEW_FALLBACK="" scripts/configure.sh --show 2>&1)
+  has "configure --show: 빈 슬롯 깔끔한 표기" "$out" "실제 교차 리뷰 슬롯: 없음 (메인 "
+  lacks "configure --show: 빈 슬롯 쉼표 오표기 없음" "$out" "(, 메인"
   # 의사결정 레이어: jev → URL 자동, 키 안내는 시크릿 파일(.env.example 무변경)
   s1=$(cksum <"$p/.env.example")
   out=$(cd "$p" && scripts/configure.sh --decider jev --mode escalate --no-doctor 2>&1)

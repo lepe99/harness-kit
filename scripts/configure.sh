@@ -171,13 +171,14 @@ warn_slots() {
       echo "경고: ROLE_REVIEW($rv)가 메인($main)과 같은 벤더 — 교차 검증이 아님 — 다른 벤더 슬롯 권장"
     fi
   fi
-  [[ $orch == cli ]] || return 0   # thinking 지원 범위는 cli 어댑터(scripts/orch.d/cli.sh) 기준
-  for k in ROLE_REVIEW ROLE_REVIEW_FALLBACK ROLE_AUDIT ROLE_TASK ROLE_FAST; do
-    v=$(eff_of "$k"); [[ ${v##*/} == *:* ]] || continue
-    think=${v##*:}; cli=$(slot_cli "$v")
-    if [[ $cli == codex && $think == max ]]; then echo "경고: $k($v) — codex는 max thinking 미지원 — xhigh 권장"
-    elif [[ ( $cli == claude || $cli == agy ) && $think == minimal ]]; then echo "경고: $k($v) — minimal thinking 미지원 — low 권장"; fi
-  done
+  if [[ $orch == cli ]]; then   # thinking 지원 범위는 cli 어댑터(scripts/orch.d/cli.sh) 기준
+    for k in ROLE_REVIEW ROLE_REVIEW_FALLBACK ROLE_AUDIT ROLE_TASK ROLE_FAST; do
+      v=$(eff_of "$k"); [[ ${v##*/} == *:* ]] || continue
+      think=${v##*:}; cli=$(slot_cli "$v")
+      if [[ $cli == codex && $think == max ]]; then echo "경고: $k($v) — codex는 max thinking 미지원 — xhigh 권장"
+      elif [[ ( $cli == claude || $cli == agy ) && $think == minimal ]]; then echo "경고: $k($v) — minimal thinking 미지원 — low 권장"; fi
+    done
+  fi
   for k in $KEYS; do
     [[ $ENV_SET == *" $k "* ]] && printf '%s' "$CHANGES" | grep -q "^$k$TAB" \
       && echo "경고: 환경변수 $k 가 설정돼 있어 파일 값보다 우선한다(unset $k 후 확인)"
@@ -208,12 +209,14 @@ do_show() {
   done
   main=$(cur_of MAIN_VENDOR); rv=$(cur_of ROLE_REVIEW); fb=$(cur_of ROLE_REVIEW_FALLBACK)
   eff=$(review_effective "$main" "$rv" "$fb")
-  if [[ $eff != "$rv" ]]; then
+  if [[ -z $eff ]]; then
+    echo "  → 실제 교차 리뷰 슬롯: 없음 (메인 ${main})"
+  elif [[ $eff != "$rv" ]]; then
     echo "  → 실제 교차 리뷰 슬롯: $eff (ROLE_REVIEW가 메인 ${main}과 같은 벤더라 ROLE_REVIEW_FALLBACK 사용)"
   else
-    echo "  → 실제 교차 리뷰 슬롯: ${eff:-없음} ($(slot_vendor "$eff"), 메인 ${main})"
+    echo "  → 실제 교차 리뷰 슬롯: $eff ($(slot_vendor "$eff"), 메인 ${main})"
   fi
-  [[ $(slot_vendor "$eff") == "$main" ]] && echo "  경고: 리뷰어가 메인과 같은 벤더 — 교차 검증이 아님"
+  [[ -n $eff && $(slot_vendor "$eff") == "$main" ]] && echo "  경고: 리뷰어가 메인과 같은 벤더 — 교차 검증이 아님"
   echo "  설치된 CLI: $(installed_clis)$(command -v paseo >/dev/null && echo ' · paseo 있음')"
   return 0
 }
