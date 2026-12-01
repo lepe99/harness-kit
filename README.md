@@ -1,7 +1,7 @@
 # harness-kit
 
 > **Claude Code · Codex · Antigravity CLI(agy)로 실제 프로젝트를 개발할 때 쓰는 경량 운영 하네스**  
-> 버전 **v4.2.1** (2026-11-30) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`examples/`](./examples/) · [MIT](./LICENSE)
+> 버전 **v4.2.2** (2026-12-01) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`examples/`](./examples/) · [MIT](./LICENSE)
 
 별도 서버나 프레임워크 없이, **짧은 규칙 파일(111줄)과 쉘 스크립트**를 프로젝트에 복사해 바로 씁니다.  
 핵심 목표는 세 가지입니다. **토큰은 아끼고, 시크릿은 지키고, 에이전트가 짠 코드의 품질을 기계적으로 끌어올리는 것.**
@@ -367,7 +367,7 @@ ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 리뷰
 기본값 `cli`는 외부 도구 없이 벤더 CLI를 **읽기 전용 백그라운드 프로세스**로 띄웁니다(전체 권한·bypass 모드 금지).
 - `claude/<model>`: `claude -p --permission-mode dontAsk --tools Read,Grep,Glob,Bash` (Read·Grep·Glob·git 조회만 허용)
 - `codex/<model>`: `codex exec --sandbox read-only --output-last-message <ID>.md.tmp`
-- `antigravity/<model>`(별칭 `agy/<model>`): `agy --mode plan --sandbox` + `--settings`로 읽기 명령(`git diff/log/show`·`grep`·`ls`·`cat`·`head`·`tail`·`wc`)만 허용(agy는 거부를 당하면 빈 응답으로 끝나므로 리뷰에 필요한 읽기 명령을 함께 허용), 프롬프트는 `--input-format stream-json`으로 표준 입력에 넘깁니다(jq 필요). plan 모드여야 작업 폴더 쓰기·목록 밖 명령이 비대화형에서 거부됩니다(기본 모드는 실행되므로 쓰지 않습니다). 모델이 claude·gpt면 교차 검증 벤더도 그쪽으로 봅니다.
+- `antigravity/<model>`(별칭 `agy/<model>`): `agy --mode plan --sandbox` + `--settings`로 읽기 명령(`git diff/log/show`·`grep`·`ls`·`cat`·`head`·`tail`·`wc`)만 허용(agy는 거부를 당하면 빈 응답으로 끝나므로 리뷰에 필요한 읽기 명령을 함께 허용하고, 프롬프트에 쓸 수 있는 수단(허용 명령·내장 읽기 도구)을 적으며, 그래도 거부 뒤 판정 없이 끝나면 같은 대화로 1회 재요청), 프롬프트는 `--input-format stream-json`으로 표준 입력에 넘깁니다(jq 필요). plan 모드여야 작업 폴더 쓰기·목록 밖 명령이 비대화형에서 거부됩니다(기본 모드는 실행되므로 쓰지 않습니다). 모델이 claude·gpt면 교차 검증 벤더도 그쪽으로 봅니다.
 - `gemini/<model>`: Gemini CLI가 deprecated되어 **지원 종료**했습니다. `antigravity/<model>`로 바꿉니다(`MAIN_VENDOR="gemini"`는 `antigravity`로 간주).
 - **git 보호막**: git 읽기 명령에도 쓰기·명령 실행 옵션이 있어(`diff/log/show --output=<경로>`, `grep -O<명령>`·`--open-files-in-pager`), 실행기가 리뷰어 CLI의 PATH 맨 앞에 이를 거부하는 `git` 래퍼를 둡니다. git이 받아 주는 긴 옵션 축약(`--op=…`)과 짧은 옵션 묶음(`-nO…`)까지 막습니다(agy `--sandbox`는 작업 폴더 밖 쓰기를 막지 못했다 — 실측. claude는 CLI가 스스로 거부했다).
 - 프롬프트는 권한 600 임시 파일 → stdin으로 전달하며, 정상 종료 + `판정:` 줄이 있을 때만 `<ID>.md`로 저장합니다. 새 도구는 `scripts/orch.d/<이름>.sh`에 함수 6개(`scripts/orch.sh` 주석)만 구현하면 됩니다. 사용량 기록은 선택 함수 `orch_usage`로 붙입니다(paseo 구현).

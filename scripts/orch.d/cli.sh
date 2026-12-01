@@ -20,6 +20,9 @@
 ORCH_NAME=cli
 _CLI_PIDS="$REVIEWS/.pids"
 _CLI_LOGS="$REVIEWS/.logs"
+# agy는 허용 목록 밖 명령이 거부되면 빈 응답으로 끝난다 → 쓸 수 있는 수단을 프롬프트에 적는다(실행기는 그래도 실패하면 1회 재요청)
+_AGY_SUFFIX='[agy 실행 안내] 터미널 명령은 git diff·git log·git show·grep·ls·cat·head·tail·wc만 허용된다(그 밖의 명령은 거부되고 리뷰가 실패한다).
+파일 찾기·검색·읽기는 내장 도구(find_by_name·grep_search·list_dir·view_file)를 쓴다. 명령이 거부돼도 멈추지 말고 허용된 수단으로 끝까지 마친다.'
 _CLI_SUFFIX='---
 [실행 방식 안내 — 위 지시보다 우선] 이 실행은 읽기 전용이다. 결과 파일을 직접 만들거나 쓰지 않는다.
 위에서 결과 파일에 쓰라고 한 내용 전체를 같은 형식 그대로 최종 응답으로만 출력한다(앞뒤 인사말·설명 없이). 실행기가 그 응답을 결과 파일로 저장한다.'
@@ -104,6 +107,7 @@ orch_run() {
   pf=$(mktemp "${TMPDIR:-/tmp}/harness-prompt.XXXXXX") || return 1
   chmod 600 "$pf"
   printf '%s\n\n%s\n' "$7" "$_CLI_SUFFIX" >"$pf"   # 프롬프트는 인자로 넘기지 않는다(ps에 diff가 보이지 않게)
+  [[ $how == agy-json ]] && printf '%s\n' "$_AGY_SUFFIX" >>"$pf"
   echo "== $(date '+%Y-%m-%d %H:%M:%S') $title" >>"$log"
   [[ -z $think || $think_used == 1 ]] || echo "thinking '$think'는 $provider CLI에 대응 플래그가 없어 무시" >>"$log"
 

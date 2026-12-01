@@ -5,7 +5,8 @@
 # CLI가 0으로 끝나고 내용이 있고 "판정:" 줄이 있을 때만 <결과 파일>로 옮긴다
 # (한도 초과·인증 오류 메시지를 0으로 내는 CLI가 있어도 결과로 오인하지 않게 — 그때는 "결과 없음"으로 끝나 RETRY=1로 재시도한다). 이 프로세스가 끝났다 = 옮기기까지 끝났다(orch_state 기준).
 # agy-json: 프롬프트를 {"event":"user","message":{...}} 한 줄(NDJSON)로 감싸 표준 입력에 넘기고, result 이벤트의 response를 응답으로 쓴다
-#   (status가 SUCCESS가 아니면 실패).
+#   (status가 SUCCESS가 아니면 실패). agy는 허용 목록 밖 명령이 거부되면 빈 응답으로 끝나므로, 거부(denied_actions) 뒤 판정 줄이 없으면
+#   같은 대화(--conversation <id>)로 "허용된 수단으로 끝까지 마쳐라"를 1회 다시 보낸다(실측: 재요청으로 완료).
 # 사용량(v4.2.1, jq 필요): claude-json·lastmsg-json(codex --json)·agy-json이면 이벤트에서 턴 수·도구 호출 수·git diff 호출 수·토큰을 세어
 #   .harness/metrics/reviewer-usage.jsonl에 한 줄 남긴다(실패해도 결과 처리에는 영향 없음, REVIEW_USAGE=0이면 남기지 않음).
 #   input_total = 리뷰어가 처리한 입력 토큰 합계(캐시 포함)로 의미를 맞춘다: claude 입력+캐시 생성+캐시 읽기 / codex input_tokens(캐시 포함 값) / agy 입력+캐시 읽기.
@@ -61,6 +62,17 @@ case $how in
                 "$@" <"$pin" >"$ev"; rc=$?
                 events_json
                 jq -r -s '[.[] | select(.event == "result")] | last | .result.response // empty' "$evj" >"$tmp" 2>/dev/null || : >"$tmp"
+                # 명령 거부 뒤 판정 없이 끝났으면(agy는 거부되면 빈 응답으로 끝난다) 같은 대화로 1회만 다시 요청한다
+                cid=$(jq -r -s '[.[] | select(.event == "result")] | last | .result.conversation_id // empty' "$evj" 2>/dev/null)
+                denied=$(jq -r -s '[.[] | select(.event == "result")] | last | (.result.denied_actions // []) | length' "$evj" 2>/dev/null)
+                if [[ -n $cid && ${denied:-0} -gt 0 ]] && ! grep -qE '^[[:space:]>*_-]*판정[[:space:]*_]*:' "$tmp" 2>/dev/null; then
+                  echo "거부된 명령 ${denied}건 뒤 판정 없이 끝남 → 같은 대화($cid)로 1회 재요청"
+                  ( umask 077; jq -c -n --arg t '직전 턴에서 허용되지 않은 명령이 거부됐다. 허용된 터미널 명령(git diff·git log·git show·grep·ls·cat·head·tail·wc)과 내장 도구(find_by_name·grep_search·list_dir·view_file)만 써서 작업을 끝까지 마치고, 처음 지시한 형식 그대로 결과 전체를 최종 응답으로 출력한다.' \
+                      '{event: "user", message: {role: "user", content: $t}}' >"$pin" )
+                  "$@" --conversation "$cid" <"$pin" >>"$ev"; rc=$?
+                  events_json
+                  jq -r -s '[.[] | select(.event == "result")] | last | .result.response // empty' "$evj" >"$tmp" 2>/dev/null || : >"$tmp"
+                fi
                 [[ $(jq -r -s '[.[] | select(.event == "result")] | last | .result.status // "NONE"' "$evj" 2>/dev/null) == SUCCESS ]] || rc=1 ;;
   claude-json)  "$@" <"$pf" >"$ev"; rc=$?             # 이벤트(JSONL)에서 result 이벤트의 응답을 꺼낸다
                 events_json
@@ -94,14 +106,15 @@ if [[ -s $ev && ${REVIEW_USAGE:-1} != 0 ]] && command -v jq >/dev/null; then
                           else (.input_tokens | n) + (.cache_creation_input_tokens | n) + (.cache_read_input_tokens | n) end)
       elif $provider == "agy" then   # step_update(tool, 끝난 상태) · result.usage
         ([$e[] | select(.event == "step_update") | .step_update | select(.step_type == "tool" and .state != "ACTIVE")]
-         | unique_by(.step_index)) as $tu
-        | ([$e[] | select(.event == "result")] | last | .result) as $r
-        | {num_turns: ($r.num_turns // null), tool_calls: ($tu | length),
+         | unique_by([.step_index, (.tool_info.parameters | tostring)])) as $tu   # 재요청 턴은 단계 번호가 겹칠 수 있다
+        | ([$e[] | select(.event == "result") | .result]) as $rs
+        | ($rs | last) as $r
+        | {num_turns: (if ($rs | length) > 0 then ([$rs[] | .num_turns | n] | add) else null end), tool_calls: ($tu | length),
            diff_calls: ($tu | map(select(((.tool_info.parameters.CommandLine // "") | tostring | test("git[[:space:]]+diff")))) | length),
-           input_tokens: ($r.usage.input_tokens // null), cache_creation_input_tokens: null,
-           cache_read_input_tokens: ($r.usage.cache_read_tokens // null),
-           output_tokens: (if $r.usage == null then null else ($r.usage.output_tokens | n) + ($r.usage.thinking_tokens | n) end),
-           cost_usd: null}
+           input_tokens: (if $r.usage == null then null else ([$rs[] | .usage.input_tokens | n] | add) end), cache_creation_input_tokens: null,
+           cache_read_input_tokens: (if $r.usage == null then null else ([$rs[] | .usage.cache_read_tokens | n] | add) end),
+           output_tokens: (if $r.usage == null then null else ([$rs[] | (.usage.output_tokens | n) + (.usage.thinking_tokens | n)] | add) end),
+           retries: ([($rs | length) - 1, 0] | max), cost_usd: null}   # result 이벤트가 없으면 0(음수 방지)
         | .input_total = (if $r.usage == null then null else (.input_tokens | n) + (.cache_read_input_tokens | n) end)
       else   # codex --json: item.completed(command_execution) · turn.completed.usage (input_tokens는 캐시 포함 값)
         ([$e[] | select(.type == "item.completed" and .item.type? == "command_execution") | .item]) as $cmd

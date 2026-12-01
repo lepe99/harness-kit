@@ -1053,7 +1053,12 @@ echo '{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","ste
 echo '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"git diff HEAD~1..HEAD"}}}}'
 echo '{"event":"step_update","step_update":{"step_index":2,"state":"ERROR","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"ls -la"},"error":{"type":"TOOL_ERROR"}}}}'
 st=SUCCESS; [[ ${HK_FAKE_ERR:-} == 1 ]] && st=ERROR
-printf '{"event":"result","result":{"status":"%s","response":"# 결과\\n판정: PASS","num_turns":2,"usage":{"input_tokens":300,"output_tokens":20,"thinking_tokens":5,"cache_read_tokens":700,"total_tokens":325}}}\n' "$st"
+# HK_FAKE_DENY=1: 첫 호출은 명령 거부 뒤 빈 응답, --conversation으로 이어 부르면 판정을 낸다(실제 agy 동작)
+if [[ ${HK_FAKE_DENY:-} == 1 ]] && ! printf '%s\n' "$@" | grep -qx -- --conversation; then
+  echo '{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"","num_turns":1,"usage":{"input_tokens":100,"output_tokens":5,"thinking_tokens":0,"cache_read_tokens":0},"denied_actions":[{"action":"command","display_name":"Bash"}]}}'
+  exit 0
+fi
+printf '{"event":"result","result":{"conversation_id":"conv-1","status":"%s","response":"# 결과\\n판정: PASS","num_turns":2,"usage":{"input_tokens":300,"output_tokens":20,"thinking_tokens":5,"cache_read_tokens":700,"total_tokens":325}}}\n' "$st"
 EOF
   chmod +x "$d/agy"
   p=$(new_proj agy); install_kit "$p" >/dev/null 2>&1
@@ -1098,6 +1103,15 @@ EOF
   has "git 보호막: 정상 git diff 통과" "$(cat "$TMP/agy-grep.rc" 2>/dev/null)" "ok-diff 0"
   has "git 보호막: 정상 git log 통과" "$(cat "$TMP/agy-grep.rc" 2>/dev/null)" "ok-log 0"
   lacks "agy: git grep은 허용 목록에 없음" "$(tr '\n' ' ' <"$argv" 2>/dev/null)" 'command(git grep)'
+  # 명령 거부 뒤 빈 응답이면 같은 대화로 1회 재요청해 결과를 받는다
+  echo "f" >>"$p/src/a.js"; commit_all "$p" f
+  (cd "$p" && PATH="$d:$PATH" HK_FAKE_DENY=1 ROLE_REVIEW="antigravity/default" scripts/dispatch.sh review A8 HEAD~1..HEAD >/dev/null 2>&1)
+  check "agy 거부 후 재요청: 결과 파일 생성" wait_file "$p/.harness/reviews/A8.md"
+  has "agy 거부 후 재요청: --conversation으로 이어 부름" "$(tr '\n' ' ' <"$argv" 2>/dev/null)" "--conversation conv-1"
+  has "agy 거부 후 재요청: 로그 안내" "$(cat "$p/.harness/reviews/.logs/A8.log" 2>/dev/null)" "1회 재요청"
+  for i in $(seq 1 25); do grep -q '"id":"A8"' "$p/.harness/metrics/reviewer-usage.jsonl" 2>/dev/null && break; sleep 0.2; done
+  eq "agy 거부 후 재요청: 재요청 1 · 턴 합계 3 · 입력 합계 1100" "$(grep '"id":"A8"' "$p/.harness/metrics/reviewer-usage.jsonl" | jq -r '"\(.retries) \(.num_turns) \(.input_total)"' 2>/dev/null)" "1 3 1100"
+  has "agy 프롬프트: 허용 수단 안내" "$(cat "$stdin_copy" 2>/dev/null)" "내장 도구(find_by_name"
   # status가 SUCCESS가 아니면 판정 줄이 있어도 결과로 저장하지 않는다
   (cd "$p" && PATH="$d:$PATH" HK_FAKE_ERR=1 ROLE_REVIEW="antigravity/default" scripts/dispatch.sh review A2 HEAD~1..HEAD >/dev/null 2>&1)
   for i in $(seq 1 50); do grep -q '실패' "$p/.harness/reviews/.logs/A2.log" 2>/dev/null && break; sleep 0.2; done
