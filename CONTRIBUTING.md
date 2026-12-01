@@ -52,15 +52,15 @@ macOS 기본 `/bin/bash`는 3.2입니다. 모든 `.sh`는 `/bin/bash -n`을 통�
 - 시크릿과 함께 도는 명령(`VERIFY_CMD`·`START_CMD`·`BUILD_CMD`·`LIVE_TEST_CMD`)은 `harness.conf` 값만 읽게 둡니다(환경변수 덮어쓰기 금지).
 
 ### 4. 설치·업데이트를 망가뜨리지 않기
-- 사용자 프로젝트에 복사되면 안 되는 키트 메타 파일을 새로 만들면 `install.sh`의 `EXCL_TOP`에 추가합니다(현재: `README.md CHANGELOG.md LICENSE CONTRIBUTING.md install.sh .gitignore packs tests examples .github .git`). 키트 폴더 안 실행 산출물은 `RUNTIME_EX`에 둡니다.
+- 사용자 프로젝트에 복사되면 안 되는 키트 메타 파일을 새로 만들면 `install.sh`의 `EXCL_TOP`에 추가합니다(현재: `README.md CHANGELOG.md LICENSE CONTRIBUTING.md install.sh .gitignore packs tests examples guides .github .git`). 키트 폴더 안 실행 산출물은 `RUNTIME_EX`에 둡니다.
 - 키트 파일을 없애면 `install.sh`의 `REMOVED_FILES`에 경로를 넣어 `--update`가 정리하게 합니다.
-- `--update`가 덮어쓰는 "키트 소유 파일"(`install.sh`의 `kit_owned`)은 사용자가 고치지 않는다고 약속한 파일뿐입니다. 사용자가 고치는 파일(`AGENTS.md`, `harness.conf`, `models.env`, `NEXT.md`, `smoke.d/`)을 여기에 넣지 않습니다.
+- `--update`가 덮어쓰는 "키트 소유 파일"(`install.sh`의 `kit_owned`: `scripts/`(`smoke.d/` 제외)·`.githooks/`·`.harness/HARNESS.md`·`.harness/TROUBLESHOOTING.md`·`.harness/VERSION`·기본 템플릿 4개)은 사용자가 고치지 않는다고 약속한 파일뿐입니다. 갱신 전 내용은 `.harness/.bak/<시각>/`에 백업됩니다. 사용자가 고치는 파일(`AGENTS.md`, `harness.conf`, `models.env`, `NEXT.md`, `smoke.d/`)을 여기에 넣지 않습니다.
 
 ## 확장 규약
 
 ### 새 오케스트레이터 어댑터 `scripts/orch.d/<name>.sh`
 - 이름은 영문 소문자·숫자·`_-`만. `ORCH_BACKEND="<name>"`으로 고릅니다. 다른 스크립트는 고치지 않습니다.
-- `scripts/orch.sh` 상단 주석의 계약대로 함수 6개를 구현합니다: `orch_available`, `orch_mode`, `orch_run`, `orch_state`, `orch_stop`, `orch_archive`. 파일은 `source`로 읽히므로 실행 권한을 주지 않습니다.
+- 시작 템플릿은 [`examples/custom-orch.sh`](./examples/custom-orch.sh)입니다. `scripts/orch.sh` 상단 주석의 계약대로 함수 6개를 구현합니다: `orch_available`, `orch_mode`, `orch_run`, `orch_state`, `orch_stop`, `orch_archive`. 파일은 `source`로 읽히므로 실행 권한을 주지 않습니다.
 - **읽기 전용 모드만** 허용합니다. 전체 권한·bypass 모드는 `orch_run` 안에서 화이트리스트로 다시 거부합니다(`MODE_<provider>`로 우회되지 않게).
 - 프롬프트(diff 포함)는 명령 인자가 아니라 권한 600 임시 파일 → 표준 입력으로 넘깁니다(`ps`에 보이지 않게).
 - 슬롯 모델이 `default`면 모델 플래그를 넘기지 않습니다.
@@ -78,7 +78,7 @@ macOS 기본 `/bin/bash`는 3.2입니다. 모든 `.sh`는 `/bin/bash -n`을 통�
 - `tests/smoke-kit.sh`의 `t_install_stacks`에 사례를 추가합니다.
 
 ## 실측 제보 (코드 기여 없이)
-- **실측 지표 공유**: 내 프로젝트에서 `scripts/metrics.sh --share`를 실행하고, 출력을 눈으로 확인한 뒤 이슈 템플릿 "실측 지표 공유"에 그대로 붙입니다. 리뷰 ID·경로·SHA는 빠지고 OS·bash·오케스트레이터·의사결정 레이어 설정 한 줄만 붙습니다. `.harness/metrics/*.jsonl` 원본은 파일 경로·커밋 SHA가 들어 있으니 첨부하지 않습니다.
+- **실측 지표 공유**: 내 프로젝트에서 `scripts/metrics.sh --share`를 실행하고, 출력을 눈으로 확인한 뒤 이슈 템플릿 "실측 지표 공유"에 그대로 붙입니다. 리뷰 ID·경로·SHA는 빠지고 OS·bash·키트 버전·오케스트레이터·의사결정 레이어 설정 한 줄만 붙습니다. `.harness/metrics/*.jsonl` 원본은 파일 경로·커밋 SHA가 들어 있으니 첨부하지 않습니다.
 - **실패 로그 추출 미적중**: `check.sh`·`test.sh`가 원인 줄을 15줄 안에 못 보여 줬다면, 비밀·사내 경로를 가린 최소 재현 로그(10~30줄)와 기대한 원인 줄을 이슈 템플릿 "실패 로그 추출 미적중"으로 보냅니다. `tests/fixtures/logs/` 회귀 테스트 재료가 됩니다.
 
 ## PR 체크리스트
@@ -89,6 +89,6 @@ macOS 기본 `/bin/bash`는 3.2입니다. 모든 `.sh`는 `/bin/bash -n`을 통�
 - [ ] 개인 경로·사내 서비스 주소·실제 키·특정 모델 ID를 기본값으로 넣지 않는다(모델은 `<provider>/default`)
 
 ## 릴리스 (메인테이너)
-1. `CHANGELOG.md` 맨 위 항목을 `## vX.Y.Z — YYYY-MM-DD · 요약`으로 확정하고, README 첫머리 버전 표기를 맞춘다.
+1. `CHANGELOG.md` 맨 위 항목을 `## vX.Y.Z — YYYY-MM-DD · 요약`으로 확정하고, `.harness/VERSION`(`X.Y.Z` 한 줄)과 README 첫머리 버전 표기를 맞춘다(`t_meta`가 일치를 검사한다).
 2. `/bin/bash tests/smoke-kit.sh`와 `tests/linux.sh`를 통과시킨 뒤 커밋·푸시하고 CI(ubuntu·macOS) 통과를 확인한다.
 3. 태그를 단다: `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`.

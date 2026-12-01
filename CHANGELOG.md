@@ -3,6 +3,34 @@
 harness-kit의 변경 이력. 최신이 위. 현재 사용법은 [`README.md`](./README.md)에 있다.
 이 파일은 키트 안내문이라 프로젝트에 복사하지 않는다(`install.sh`의 제외 목록).
 
+## v4.4.2 — 2026-12-01 · 설정 도우미 · 문제 해결 가이드 · 버전 표시 · 백업 통합 · README 개편
+처음 쓰는 사람이 설치·구조 이해·모델/오케스트레이터 설정을 짧게 끝내고, 운영 중 문제를 에이전트가 안전하게 스스로 풀 수 있게 했다. 상시 로드 문서(111줄)는 그대로다.
+
+**새 기능**
+- `scripts/configure.sh`: 개인 설정 도우미(0토큰·jq 불필요). 팀 `models.env`는 건드리지 않고 `.harness/models.local.env`만 키 단위로 고친다(사용자 주석·다른 변수 보존, `export`·중복 정의는 한 줄로 정리).
+  - 대화형(설치된 CLI 감지 → 번호 선택, Enter = 추천값) · 1줄 플래그(`--main`·`--review`·`--audit`·`--task`·`--fast`·`--orch`·`--decider`·`--mode`) · `--show`(실효 값·출처·실제 교차 리뷰 슬롯) · `--dry-run` · `--reset`(`.harness/.bak/<시각>/`에 백업 후 삭제).
+  - 입력 검증: `agy` → `antigravity` 정규화, `gemini`·`google` 슬롯 차단, 셸 특수문자 차단(exit 2). 같은 벤더 리뷰·cli 어댑터가 무시하는 thinking(`codex:max`, `claude`·`agy:minimal`) 경고.
+  - `--decider jev`는 비어 있으면 직접 API 주소를 함께 기록하고, 키는 `.env.example`이 아니라 저장소 밖 시크릿 파일에 넣도록 안내한다. 저장 뒤 `doctor.sh --cli`로 바로 확인한다.
+- `.harness/TROUBLESHOOTING.md`: 에이전트용 문제 해결 가이드(상시 로드 0바이트, 프로젝트에 복사·`--update`로 갱신). 진단 순서·하지 말아야 할 우회·증상별 해결 표. `doctor.sh`(WARN·FAIL)·`review-status.sh`(`!!`)·`dispatch.sh`(설정·실행 실패)가 문제가 있을 때만 이 경로를 알린다.
+- `.harness/VERSION`: 설치된 키트 버전. `doctor.sh` 첫 줄(`harness-kit v4.4.2`), `metrics.sh --share` 환경 줄(`kit=4.4.2`), `install.sh --update`의 `v<이전> → v<새 버전>`(없으면 `unknown`)에 쓰인다.
+- `install.sh --main <벤더> --review <슬롯> --orch <이름>`: 설치와 함께 개인 설정을 만든다(`--dry-run`이면 대상 기준 미리 보기만, 키트 폴더의 개인 설정은 읽지 않는다). 확인 출력은 마지막에 한 번만. `--update`와 함께 쓰면 exit 2.
+- `install.sh` 대화형: 설치 끝 교차 리뷰 CLI 점검에 `[WARN]`이 있거나 `paseo`가 있으면 설정을 지금 맞출지 한 번만 묻는다(이미 `models.local.env`가 있으면 묻지 않음). paseo 안내는 아직 `ORCH_BACKEND=paseo`가 아닐 때만 낸다.
+
+**변경**
+- **업데이트 백업 위치**: `--update`가 `<파일>.bak` 대신 **`.harness/.bak/<YYYYMMDD-HHMMSS>/<원래 경로>`** 한 곳에 모아 백업한다(같은 초면 `-1`·`-2`). `.gitignore` 필수 줄에 `.harness/.bak/` 추가(11 → 12줄). **이전 버전 업데이트가 남긴 `*.bak` 파일은 옮기지 않으니 확인 후 직접 지운다.**
+- `kit_owned`에 `.harness/TROUBLESHOOTING.md`·`.harness/VERSION` 추가. `guides/`는 키트 저장소 전용(`EXCL_TOP`).
+- `scripts/doctor.sh`: 설치된 `claude`·`codex`·`agy`(paseo 사용 시 `paseo`) 버전 첫 줄 표시(3초 제한, 실패·빈 출력은 `version unknown`). 시크릿 점검 WARN·FAIL 내용을 최대 5줄 연계 출력(건수는 한 번만). 리뷰어 전역 스킬 20개+ 경고 때 `[OK] 외부 스킬`을 함께 내지 않는다.
+- `scripts/env-check.sh` 5절: 시크릿 폴더에 더해 `.env` 읽기 차단(`Read(…/.env)`·`Read(…/.env*)`)을 확인한다. `.env.example`·`.env.local`만 있는 규칙은 빠진 것으로 본다. 프로젝트·로컬·전역 설정 중 한 곳에 있으면 된다.
+- 이슈 템플릿 "실측 지표 공유": `render: text`를 빼 `--share` 출력의 코드블록이 이중으로 감싸지지 않게 했다.
+
+**문서**
+- README를 508줄에서 313줄로 줄이고 "어떻게 돌아가나요?"(역할 표·흐름도·파일 지도)를 맨 앞에 두었다. 스크립트가 가리키는 README 절 제목은 그대로 유지한다.
+- `guides/skills.md`(설치 위치 실측표·선별 설치 명령·단계별 접점·1사이클 워크스루·복붙 프롬프트 3종·`doctor.sh` 경고 해결), `guides/custom-models-orch.md`(프리셋 6종·FAQ 5종·튜닝 변수·어댑터 4단계), `guides/decider-and-metrics.md`(의사결정 레이어·metrics·고급 옵션)로 상세를 옮겼다.
+- `examples/custom-orch.sh`: 커스텀 오케스트레이터 어댑터 스캐폴드(필수 함수 6개, source 전용).
+
+**테스트**
+- `t_configure` 추가, 설치·업데이트(백업 위치·버전 전환·산재 `*.bak` 0건)·doctor(버전·차단 규칙·가이드 안내)·`t_meta`(`VERSION` == README 버전, 문서 상대 링크, README 절 참조 유효성) 확장. 호스트 `CODEX_HOME`과 격리.
+
 ## v4.4.1 — 2026-12-01 · codex 리뷰 세션 미저장 · 외부 스킬 연계 · 실측 제보
 codex·agy 리뷰어의 컨텍스트를 claude(v4.3)처럼 줄일 수 있는지 실측했다. 검출 유지를 입증한 것만 넣었고, 외부 스킬(맷 포콕 skills · pstack)은 실제 `SKILL.md` 본문을 확인해 하네스와 맞물리는 지점만 안내한다.
 
