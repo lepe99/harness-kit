@@ -61,9 +61,8 @@ while IFS=$'\t' read -r k v; do
   [[ -z $files ]] || bad "$k 값이 추적 파일에 있음: ${files% }"
 done <"$tmp"
 
-# 5) Claude Code 차단 규칙 (사용자가 설정한다. 여기서는 확인만)
-grep -qsF '.secrets/' .claude/settings.json .claude/settings.local.json "$HOME/.claude/settings.json" \
-  || warn "Claude deny 규칙에 시크릿 폴더 없음 → README '보안' 절의 .claude/settings.json"
+# 5) Claude Code 차단 규칙 (사용자가 설정한다. 여기서는 확인만): 시크릿 폴더·.env 읽기 차단. 프로젝트·로컬·전역 설정 중 한 곳에 있으면 된다
+while IFS= read -r m; do [[ -n $m ]] && warn "$m"; done < <(claude_deny_gaps)
 
 (( fail )) && echo "결과: FAIL" || echo "결과: OK (WARN은 확인 후 판단)"
 exit $fail

@@ -1,27 +1,30 @@
 #!/usr/bin/env bash
 # harness-kit 설치기 (bash 3.2 호환). 키트 저장소 자체 파일이라 프로젝트에는 복사되지 않는다.
 #   ./harness-kit/install.sh <대상 프로젝트 경로> [--pack ui|infra|cli]... [--update] [--non-interactive] [--dry-run] [--write-stacks]
+#                            [--main <벤더>] [--review <슬롯>] [--orch <이름>]
 #     --pack <이름>       도메인 팩 추가(여러 번 지정 가능): ui | infra | cli
-#     --update            설치된 프로젝트의 키트 소유 파일(scripts/·.githooks/·.harness/HARNESS.md·기본 템플릿)만 갱신. 바뀐 파일은 <파일>.bak 백업
+#     --update            설치된 프로젝트의 키트 소유 파일(scripts/·.githooks/·.harness/HARNESS.md·TROUBLESHOOTING.md·VERSION·기본 템플릿)만 갱신.
+#                         바뀐 파일은 .harness/.bak/<시각>/<경로>에 백업
 #     --non-interactive   질문하지 않는다. 대상 폴더 밖에는 아무것도 만들지 않는다(CI·자동화용)
 #     --dry-run           대상 폴더와 시크릿 폴더를 바꾸지 않고 할 일만 출력한다
 #     --write-stacks      모노레포로 감지되면 묻지 않고 .harness/stacks.conf를 만들고 harness.conf에 연결한다(대화형이면 확인 후 만든다)
+#     --main·--review·--orch  개인 설정(.harness/models.local.env)을 scripts/configure.sh로 함께 만든다(--update와는 함께 쓰지 않는다)
 # 지키는 것: 기존 파일(AGENTS.md·harness.conf·.harness/NEXT.md·models.env·.env.example·.claude/settings.json·scripts/smoke.d/)과
 #            기존 Git 훅(core.hooksPath·.git/hooks/)은 덮어쓰거나 끄지 않는다. 여러 번 실행해도 결과가 같다.
 set -uo pipefail
 
 KIT=$(cd "$(dirname "$0")" && pwd -P) || exit 1
 die()   { echo "오류: $*" >&2; exit 1; }
-usage() { sed -n '3,8p' "$0" >&2; exit 2; }
+usage() { sed -n '3,12p' "$0" >&2; exit 2; }
 NL='
 '
 TAB=$'\t'
 
 # 프로젝트로 복사하지 않는 키트 루트 항목(키트 안내문·설치기·자체 테스트·CI)
-EXCL_TOP="README.md CHANGELOG.md LICENSE CONTRIBUTING.md install.sh .gitignore packs tests examples .github .git"
+EXCL_TOP="README.md CHANGELOG.md LICENSE CONTRIBUTING.md install.sh .gitignore packs tests examples guides .github .git"
 # 키트 폴더에서 스크립트를 돌려 생긴 실행 산출물·개인 파일(키트 .gitignore와 같은 목록). 시크릿·개인 설정이 프로젝트로 넘어가지 않게 복사하지 않는다
-RUNTIME_EX=".env .env.* .harness/models.local.env .harness/metrics .harness/check.log .harness/test.log .harness/smoke .harness/verify .harness/stacks.conf .harness/reviews/.pending .harness/reviews/.logs .harness/reviews/*.md .harness/reviews/done/*.md reports"
-# 예전 버전에 있다가 없어진 키트 파일 (--update 때 <파일>.bak으로 옮긴다)
+RUNTIME_EX=".env .env.* .harness/models.local.env .harness/metrics .harness/check.log .harness/test.log .harness/smoke .harness/verify .harness/stacks.conf .harness/reviews/.pending .harness/reviews/.logs .harness/reviews/*.md .harness/reviews/done/*.md .harness/.bak reports"
+# 예전 버전에 있다가 없어진 키트 파일 (--update 때 .harness/.bak/<시각>/<경로>로 옮긴다)
 REMOVED_FILES="scripts/neon.sh"
 # .gitignore에 있어야 하는 줄
 IGNORE_LINES='.env
@@ -34,10 +37,11 @@ IGNORE_LINES='.env
 .harness/test.log
 .harness/check.log
 .harness/models.local.env
+.harness/.bak/
 .DS_Store'
 
 # ── 인자 ──────────────────────────────────────────────────────────
-TARGET=""; PACKS=""; UPDATE=0; NONINT=0; DRY=0; WRITE_STACKS=0
+TARGET=""; PACKS=""; UPDATE=0; NONINT=0; DRY=0; WRITE_STACKS=0; CFG_ARGS=(); CFG_ORCH=0
 add_pack() {
   case $1 in ui|infra|cli) ;; *) echo "오류: 모르는 팩 '$1' (ui | infra | cli)" >&2; exit 2 ;; esac
   case " $PACKS " in *" $1 "*) ;; *) PACKS="${PACKS:+$PACKS }$1" ;; esac
@@ -50,7 +54,9 @@ while (( $# )); do
     --non-interactive) NONINT=1 ;;
     --dry-run) DRY=1 ;;
     --write-stacks) WRITE_STACKS=1 ;;
-    -h|--help) sed -n '3,10p' "$0"; exit 0 ;;
+    --main|--review|--orch) [[ $# -ge 2 && -n $2 ]] || usage; CFG_ARGS+=("$1" "$2"); [[ $1 == --orch ]] && CFG_ORCH=1; shift ;;
+    --main=*|--review=*|--orch=*) CFG_ARGS+=("${1%%=*}" "${1#*=}"); [[ $1 == --orch=* ]] && CFG_ORCH=1 ;;
+    -h|--help) sed -n '3,14p' "$0"; exit 0 ;;
     -*) echo "오류: 모르는 옵션 '$1'" >&2; usage ;;
     *)  [[ -z $TARGET ]] || { echo "오류: 대상 경로는 하나만 준다" >&2; usage; }; TARGET=$1 ;;
   esac
@@ -59,12 +65,20 @@ done
 
 # ── 1. 대상 검증 ──────────────────────────────────────────────────
 [[ -n $TARGET ]] || usage
+if (( UPDATE )) && [[ ${#CFG_ARGS[@]} -gt 0 ]]; then
+  echo "오류: --update와 설정 옵션(--main·--review·--orch)은 함께 쓸 수 없음 — 설정 변경은 scripts/configure.sh 사용" >&2; exit 2
+fi
 [[ -d $TARGET ]] || die "대상 디렉터리가 없음: $TARGET"
 T=$(cd "$TARGET" && pwd -P) || die "대상 디렉터리에 들어갈 수 없음: $TARGET"
 case "$T/" in "$KIT/"*) die "대상이 키트 폴더 자신이거나 그 안이다: $T" ;; esac
 KIT_INSIDE=0; case "$KIT/" in "$T/"*) KIT_INSIDE=1 ;; esac
 command -v rsync >/dev/null || die "rsync가 필요하다 (macOS는 기본 포함. Debian/Ubuntu: sudo apt-get install rsync)"
 for p in $PACKS; do [[ -d $KIT/packs/$p ]] || die "키트에 팩 폴더가 없음: packs/$p"; done
+# 개인 설정 옵션은 아무것도 바꾸기 전에 검증한다(키트의 configure.sh를 대상 기준 dry-run으로. 키트 폴더의 개인 설정은 읽지 않는다)
+if [[ ${#CFG_ARGS[@]} -gt 0 ]]; then
+  CFG_PREVIEW=$("$KIT/scripts/configure.sh" --root "$T" --dry-run --no-doctor "${CFG_ARGS[@]}" 2>&1) \
+    || { printf '%s\n' "$CFG_PREVIEW" >&2; exit 2; }
+fi
 
 INTERACTIVE=0
 (( ! NONINT && ! DRY )) && [[ -t 0 && -t 1 ]] && INTERACTIVE=1
@@ -79,9 +93,13 @@ HAD_HARNESS=$(had .harness/HARNESS.md)
 
 mode="신규 설치"; (( UPDATE )) && mode="업데이트"; (( DRY )) && mode="$mode (dry-run: 아무것도 바꾸지 않음)"
 echo "harness-kit → $T [$mode]"
+kit_ver_of() { local v=""; [[ -f $1/.harness/VERSION ]] && v=$(head -1 "$1/.harness/VERSION" | tr -d '[:space:]'); echo "${v:-unknown}"; }
+ver_label() { if [[ $1 == unknown ]]; then echo unknown; else echo "v$1"; fi; }
+NEW_VER=$(kit_ver_of "$KIT"); OLD_VER=$(kit_ver_of "$T")
 if (( UPDATE && ! HAD_HARNESS )); then
   echo "알림: 설치 흔적(.harness/HARNESS.md)이 없어 신규 설치처럼 진행한다(기존 파일을 덮어쓰지 않는다)"; UPDATE=0
 fi
+(( UPDATE )) && echo "버전: $(ver_label "$OLD_VER") → $(ver_label "$NEW_VER")"
 
 NOTES=""   # 마지막에 모아 보여 줄 안내 (줄바꿈 구분)
 note() { NOTES="$NOTES$*$NL"; }
@@ -93,7 +111,7 @@ core_files() {
     case $f in
       .env.example) ;;
       .env|.env.*|.harness/models.local.env|.harness/metrics/*|.harness/check.log|.harness/test.log|.harness/smoke/*|.harness/verify/*) continue ;;
-      .harness/stacks.conf|.harness/reviews/.pending|.harness/reviews/.logs/*|.harness/reviews/*.md|reports/*|*.bak) continue ;;
+      .harness/stacks.conf|.harness/reviews/.pending|.harness/reviews/.logs/*|.harness/reviews/*.md|.harness/.bak/*|reports/*|*.bak) continue ;;
     esac
     printf '%s\n' "$f"
   done | LC_ALL=C sort
@@ -101,7 +119,7 @@ core_files() {
 kit_owned() {
   case $1 in
     scripts/smoke.d/*) return 1 ;;
-    scripts/*|.githooks/*|.harness/HARNESS.md) return 0 ;;
+    scripts/*|.githooks/*|.harness/HARNESS.md|.harness/TROUBLESHOOTING.md|.harness/VERSION) return 0 ;;
     .harness/templates/review.md|.harness/templates/task.md|.harness/templates/audit.md|.harness/templates/pr.md) return 0 ;;
   esac
   return 1
@@ -125,28 +143,49 @@ if (( DRY )); then
   echo "[코어] 새로 복사할 파일 ${n_new}개 (이미 있는 파일은 건너뜀)"
   [[ -z $NEW_FILES ]] || printf '%s' "$NEW_FILES" | sed 's/^/  + /'
   if (( UPDATE )); then
-    [[ -z $CHANGED ]] || { echo "[코어] 갱신할 키트 소유 파일 (기존 내용은 <파일>.bak):"; printf '%s' "$CHANGED" | sed 's/^/  ~ /'; }
-    for f in $REMOVED_FILES; do [[ -e $T/$f ]] && echo "  - $f → $f.bak (제거된 키트 파일)"; done
+    [[ -z $CHANGED ]] || { echo "[코어] 갱신할 키트 소유 파일 (기존 내용은 .harness/.bak/<시각>/에 백업):"; printf '%s' "$CHANGED" | sed 's/^/  ~ /'; }
+    for f in $REMOVED_FILES; do [[ -e $T/$f ]] && echo "  - $f → .harness/.bak/<시각>/$f (제거된 키트 파일)"; done
   fi
 else
-  BACKED=""
+  BACKED=""; BAK_DIR=""
+  # backup <경로> <cp|mv>: 실행 1회당 폴더 하나(.harness/.bak/<시각>[-N]/)에 루트 기준 경로를 그대로 살려 보관한다
+  backup() {
+    local n=0 base
+    if [[ -z $BAK_DIR ]]; then
+      base=".harness/.bak/$(date +%Y%m%d-%H%M%S)"; BAK_DIR=$base
+      while [[ -e $T/$BAK_DIR ]]; do n=$((n + 1)); BAK_DIR="$base-$n"; done
+    fi
+    mkdir -p "$T/$BAK_DIR/$(dirname "$1")" || return 1
+    if [[ $2 == mv ]]; then mv "$T/$1" "$T/$BAK_DIR/$1"; else cp -p "$T/$1" "$T/$BAK_DIR/$1"; fi
+  }
   if (( UPDATE )); then
     while IFS= read -r f; do
       [[ -n $f ]] || continue
-      cp -p "$T/$f" "$T/$f.bak" && cp -p "$KIT/$f" "$T/$f" || die "갱신 실패: $f"
-      BACKED="$BACKED  ~ $f (이전 내용: $f.bak)$NL"
+      backup "$f" cp && cp -p "$KIT/$f" "$T/$f" || die "갱신 실패: $f"
+      BACKED="$BACKED  ~ $f$NL"
     done <<<"$CHANGED"
     for f in $REMOVED_FILES; do
       [[ -e $T/$f ]] || continue
-      mv "$T/$f" "$T/$f.bak" || die "정리 실패: $f"
-      BACKED="$BACKED  - $f 제거 (이전 내용: $f.bak)$NL"
+      backup "$f" mv || die "정리 실패: $f"
+      BACKED="$BACKED  - $f 제거$NL"
     done
   fi
   rsync -a --ignore-existing "${RSYNC_EX[@]}" "$KIT/" "$T/" || die "코어 복사 실패 (rsync)"
   echo "[코어] 새 파일 ${n_new}개 복사, 기존 파일은 그대로 둠"
   if [[ -n ${BACKED:-} ]]; then
     echo "[업데이트] 키트 소유 파일 갱신:"; printf '%s' "$BACKED"
-    note "갱신 전 내용은 *.bak에 있다. 프로젝트에서 고친 부분이 있었다면 옮긴 뒤 .bak을 지운다(커밋하지 않는다)."
+    echo "백업 위치: ${BAK_DIR}/"
+    note "갱신 전 내용은 ${BAK_DIR}/에 있다(gitignore). 프로젝트에서 고친 부분이 있었다면 옮긴 뒤 그 폴더를 지운다."
+  fi
+fi
+# 개인 설정(--main·--review·--orch): 코어 복사 뒤에 쓴다. 확인(doctor.sh --cli)은 마지막에 한 번만 돈다
+if [[ ${#CFG_ARGS[@]} -gt 0 ]]; then
+  echo "[개인 설정] .harness/models.local.env"
+  if (( DRY )); then
+    printf '%s\n' "$CFG_PREVIEW" | sed 's/^/  /'
+  else
+    "$KIT/scripts/configure.sh" --root "$T" --no-doctor "${CFG_ARGS[@]}" 2>&1 | sed 's/^/  /'
+    [[ ${PIPESTATUS[0]} -eq 0 ]] || die "개인 설정 쓰기 실패 (scripts/configure.sh)"
   fi
 fi
 if (( ! UPDATE )) && [[ -n $CHANGED ]]; then
@@ -426,19 +465,41 @@ if [[ -f $T/.env.example ]]; then
     note "시크릿 파일 양식 만들기: scripts/init-secrets.sh  (→ $starget)"
   fi
 fi
-command -v paseo >/dev/null && note "paseo가 감지되었습니다. 사용하려면 .harness/models.local.env에 ORCH_BACKEND=\"paseo\"를 추가하세요."
 (( KIT_INSIDE )) && note "키트가 프로젝트 안($KIT)에 있다. 설치 완료 뒤 이 폴더를 지우거나 .gitignore에 추가한다(프로젝트에 커밋되지 않게)."
 
+# 마무리 순서: ① 교차 리뷰 CLI 확인(출력 캡처) ② 필요할 때만 개인 설정 질문 ③ paseo 안내(아직 안 쓸 때만) ④ 확인할 것·다음 할 일
 if (( ! DRY )) && [[ -x $T/scripts/doctor.sh ]]; then
-  echo; ( cd "$T" && scripts/doctor.sh --cli 2>/dev/null ) || true   # 교차 리뷰 CLI 확인(없으면 models.local.env 예시)
+  echo; DOC_OUT=$(cd "$T" && scripts/doctor.sh --cli 2>/dev/null) || true   # 없으면 models.local.env 예시를 보여 준다
+  printf '%s\n' "$DOC_OUT"
+  ask_cfg=0
+  if (( INTERACTIVE && ! UPDATE )) && [[ ! -f $T/.harness/models.local.env && -x $T/scripts/configure.sh ]]; then
+    [[ $DOC_OUT == *"[WARN]"* ]] && ask_cfg=1          # 기본 리뷰어 CLI가 없는 등
+    command -v paseo >/dev/null && ask_cfg=1
+  fi
+  if (( ask_cfg )); then
+    printf '\n지금 메인·리뷰어·오케스트레이터 설정을 맞출까요? [y/N] '; read -r ans || ans=""
+    case $ans in
+      y|Y|yes|YES) echo; ( cd "$T" && scripts/configure.sh ) || echo "  configure.sh 실패 — 나중에 scripts/configure.sh로 다시 한다" ;;
+      *) note "모델·오케스트레이터 개인 설정: scripts/configure.sh (현재 값: scripts/configure.sh --show)" ;;
+    esac
+  fi
+fi
+# 실효 ORCH_BACKEND(개인 설정 > 팀 설정). --orch를 직접 준 경우(dry-run 포함)는 안내하지 않는다
+models_get() { local f v=""; for f in "$T/.harness/models.env" "$T/.harness/models.local.env"; do
+  [[ -f $f ]] && v=$(awk -v k="$1" '$0 ~ "^[[:space:]]*(export[[:space:]]+)?" k "[[:space:]]*=" { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); gsub(/["\047]/, "", v); sub(/[[:space:]]+#.*$/, "", v); sub(/[[:space:]]+$/, "", v); f = 1 } END { if (f) print v }' "$f" | tail -1)
+  [[ -n $v ]] && echo "$v"; done | tail -1; }
+if command -v paseo >/dev/null && (( ! CFG_ORCH )) && [[ $(models_get ORCH_BACKEND) != paseo ]]; then
+  note "paseo가 감지되었습니다. 쓰려면 scripts/configure.sh --orch paseo (README \"고급 옵션\")"
 fi
 if [[ -n $NOTES ]]; then echo; echo "확인할 것:"; printf '%s' "$NOTES" | sed 's/^/  · /'; fi
 echo
 if (( DRY )); then
   echo "dry-run이라 아무것도 바꾸지 않았다. 옵션에서 --dry-run을 빼고 다시 실행하면 적용된다."
 else
+  (( UPDATE )) && echo "업데이트 완료: $(ver_label "$OLD_VER") → $(ver_label "$NEW_VER")"
   echo "다음 할 일:"
   echo "  1. AGENTS.md의 <...> 자리를 채운다 (명세·구조 규칙·보안 규칙) — 에이전트에게 맡기는 프롬프트는 README \"설치 후 초기 세팅\""
   echo "  2. harness.conf를 확인하고 scripts/check.sh를 실행한다 (전체 상태: scripts/doctor.sh)"
   echo "  3. 비밀 값이 필요하면 .env.example에 KEY= 를 추가 → scripts/init-secrets.sh → 값 입력 → scripts/env-check.sh"
+  echo "  4. 메인·리뷰어 벤더나 오케스트레이터를 바꾸려면 scripts/configure.sh (문제가 생기면 .harness/TROUBLESHOOTING.md)"
 fi

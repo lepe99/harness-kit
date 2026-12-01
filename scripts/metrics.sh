@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 의사결정 레이어 관측 리포트(읽기 전용): 섀도 기록을 보고 enforce로 바꿔도 되는지 판단한다.
 #   scripts/metrics.sh [--model <버전 ID>] [--share]   기본은 가장 최근에 답한 모델 버전
-#     --share  공유용 요약: 환경 한 줄(OS·bash·오케스트레이터·의사결정 레이어) + 리뷰 ID를 뺀 리포트를 ```text 블록으로 감싼다.
+#     --share  공유용 요약: 환경 한 줄(OS·bash·키트 버전·오케스트레이터·의사결정 레이어) + 리뷰 ID를 뺀 리포트를 ```text 블록으로 감싼다.
 #              저장소 이름·경로·커밋 SHA·리뷰 ID·시크릿은 나오지 않는다. 읽기 전용·네트워크 없음. 이슈 템플릿 "실측 지표 공유"에 붙인다
 #   2~5절은 그 모델 + 그 모델 기록의 가장 최근 질문 버전(gate-questions.json의 version, 기록의 questions_version — 없으면 1) 데이터만 본다.
 # 입력: .harness/metrics/decisions.jsonl(gate-commit.sh·review-status.sh) + reviews.jsonl(review-status.sh --done). 리뷰 ID로 연결한다.
@@ -28,7 +28,7 @@ if (( SHARE )); then
   load_models
   bv=${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}
   echo '```text'
-  echo "환경: $(uname -s) · bash $bv · orch=$ORCH_BACKEND · decider=$DECIDER_PROVIDER/${DECIDER_MODE:-shadow}"
+  echo "환경: $(uname -s) · bash $bv · kit=$(kit_version) · orch=$ORCH_BACKEND · decider=$DECIDER_PROVIDER/${DECIDER_MODE:-shadow}"
   if [[ -n $WANT ]]; then "$BASH" "$0" --model "$WANT"; else "$BASH" "$0"; fi | sed -E '/^3\. 하향 안전성/ s/ — .*$//'
   rc=${PIPESTATUS[0]}
   echo '```'

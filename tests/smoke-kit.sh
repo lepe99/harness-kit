@@ -30,7 +30,7 @@ git config --global advice.detachedHead false
 for v in TEST_CMD TEST_REPORTS LINT_CMD ARCH_CHECK_CMD VERIFY_CMD START_CMD BUILD_CMD LIVE_TEST_CMD HEALTH_PATH SMOKE_PORT BOOT_TIMEOUT \
          MAIN_VENDOR ORCH_BACKEND ROLE_REVIEW ROLE_REVIEW_FALLBACK ROLE_AUDIT ROLE_TASK ROLE_FAST \
          DECIDER_PROVIDER DECIDER_BASE_URL DECIDER_MODEL DECIDER_TIMEOUT_SEC DECIDER_API_KEY DECIDER_MODE HARNESS_REVIEW_ID GATE_NO_LOG \
-         HARNESS_SECRET_FILE SSM_PATH DRY_RUN RETRY AUTO_ROUTE DISPATCH_THINKING ALL KEY_NAME PROBE_BASE_URL; do
+         HARNESS_SECRET_FILE SSM_PATH DRY_RUN RETRY AUTO_ROUTE DISPATCH_THINKING ALL KEY_NAME PROBE_BASE_URL CODEX_HOME; do
   unset "$v"
 done
 
@@ -88,10 +88,42 @@ t_meta() {
   out=""
   while IFS= read -r f; do
     rel=${f#"$KIT"/}
-    case $rel in */smoke.d/*|scripts/orch.d/[!_]*) continue ;; esac   # source로만 읽는 파일은 실행 권한이 없어도 된다
+    case $rel in */smoke.d/*|scripts/orch.d/[!_]*|examples/custom-orch.sh) continue ;; esac   # source로만 읽는 파일은 실행 권한이 없어도 된다
     [[ -x $f ]] || out="$out$rel$NL"
   done < <(find "$KIT" -path "$KIT/.git" -prune -o -name '*.sh' -type f -print; echo "$KIT/.githooks/pre-commit")
   eq "실행하는 스크립트는 모두 실행 권한" "$out" ""
+  check_not "examples/custom-orch.sh는 source 전용(실행 권한 없음)" test -x "$KIT/examples/custom-orch.sh"
+
+  # 키트 버전: .harness/VERSION == README 상단 버전 표기
+  local kv rv
+  kv=$(head -1 "$KIT/.harness/VERSION" 2>/dev/null | tr -d '[:space:]')
+  rv=$(grep -m1 -oE '버전 \*\*v[0-9][0-9.]*' "$KIT/README.md" | sed 's/.*\*\*v//')
+  check ".harness/VERSION 형식 (x.y.z: $kv)" bash -c '[[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]' _ "$kv"
+  eq ".harness/VERSION == README 버전" "$rv" "$kv"
+
+  # 문서 상대 링크: README.md·guides/*.md의 ](경로) 가 그 파일 폴더 기준으로 실재한다(#앵커·외부 URL 제외)
+  out=""
+  local doc dir l tgt
+  for doc in "$KIT/README.md" "$KIT"/guides/*.md "$KIT/examples/README.md"; do
+    [[ -f $doc ]] || continue
+    dir=$(dirname "$doc")
+    while IFS= read -r l; do
+      tgt=${l#](}; tgt=${tgt%)}; tgt=${tgt%%#*}; tgt=${tgt%% *}
+      case $tgt in ""|http://*|https://*|mailto:*) continue ;; esac
+      [[ -e $dir/$tgt ]] || out="$out${doc#"$KIT"/} → $tgt$NL"
+    done < <(grep -oE '\]\([^)]+\)' "$doc")
+  done
+  eq "문서 상대 링크 모두 실재" "$out" ""
+
+  # 스크립트·문서가 가리키는 README 절(README "…" · README \"…\" · README '…')이 README 제목에 있다
+  out=""
+  local ref
+  while IFS= read -r ref; do
+    [[ -n $ref ]] || continue
+    grep -qE "^#+ .*$(printf '%s' "$ref" | sed 's/[][\.*^$(){}?+|/]/\\&/g')" "$KIT/README.md" || out="$out$ref$NL"
+  done < <(grep -rhoE "README (\\\\?\"[^\"\\\\]+|'[^']+')" "$KIT/scripts" "$KIT/install.sh" "$KIT/.harness" "$KIT/.githooks" "$KIT/CONTRIBUTING.md" "$KIT/harness.conf" 2>/dev/null \
+             | sed -E "s/^README //; s/^\\\\?[\"']//; s/'$//" | LC_ALL=C sort -u)
+  eq "README 절 참조 모두 유효" "$out" ""
 
   lines=$(cat "$KIT/AGENTS.md" "$KIT/.harness/HARNESS.md" | wc -l | tr -d ' ')
   bytes=$(cat "$KIT/AGENTS.md" "$KIT/.harness/HARNESS.md" | wc -c | tr -d ' ')
@@ -120,12 +152,15 @@ t_install_empty() {
   has "--dry-run: 예정 작업 출력" "$out" "설정 예정: git config core.hooksPath .githooks"
 
   out=$(install_kit "$p" 2>&1); check "신규 설치 exit 0" test $? -eq 0
-  for f in README.md CHANGELOG.md LICENSE CONTRIBUTING.md install.sh packs tests examples .github; do
+  for f in README.md CHANGELOG.md LICENSE CONTRIBUTING.md install.sh packs tests examples guides .github; do
     [[ -e $p/$f ]] && bad "키트 안내문·메타 미복사: $f"
   done
-  ok "키트 안내문·메타 미복사 (README·LICENSE·install.sh·packs·tests·examples·.github)"
+  ok "키트 안내문·메타 미복사 (README·LICENSE·install.sh·packs·tests·examples·guides·.github)"
+  check ".harness/VERSION·TROUBLESHOOTING.md 복사" test -f "$p/.harness/VERSION" -a -f "$p/.harness/TROUBLESHOOTING.md"
+  check "scripts/configure.sh 복사(실행 권한)" test -x "$p/scripts/configure.sh"
   lacks "키트 자체 .gitignore 미복사" "$(cat "$p/.gitignore")" "*.bak"
-  eq ".gitignore 11줄" "$(grep -c . "$p/.gitignore")" "11"
+  eq ".gitignore 12줄" "$(grep -c . "$p/.gitignore")" "12"
+  has_line ".gitignore: .harness/.bak/" "$p/.gitignore" ".harness/.bak/"
   eq "core.hooksPath=.githooks" "$(git -C "$p" config --get core.hooksPath)" ".githooks"
   eq "스택 미감지 → TEST_CMD 빈 값" "$(conf_get "$p" TEST_CMD)" ""
   out=$(cd "$p" && scripts/check.sh 2>&1); check "빈 폴더 check.sh exit 0" test $? -eq 0
@@ -230,6 +265,7 @@ t_install_update() {
   echo 'echo neon' >"$p/scripts/neon.sh"; echo 'check 50-mine GET / "" ""' >"$p/scripts/smoke.d/50-mine.sh"
   echo "# custom" >>"$p/scripts/smoke.d/00-boot.sh"; echo "MY RULES" >>"$p/AGENTS.md"; conf_add "$p" 'TEST_CMD="mine"'
   echo 'ROLE_REVIEW="claude/default"' >>"$p/.harness/models.env"; echo "- [ ] mine" >>"$p/.harness/NEXT.md"
+  echo "4.4.1" >"$p/.harness/VERSION"
   before=$(cd "$p" && cksum AGENTS.md harness.conf .harness/models.env .harness/NEXT.md .env.example .claude/settings.json scripts/smoke.d/*)
   local s1; s1=$(snap "$p")
   "$KIT/install.sh" "$p" --update --dry-run >/dev/null 2>&1
@@ -238,12 +274,27 @@ t_install_update() {
   check "--update: scripts/check.sh 갱신" cmp -s "$KIT/scripts/check.sh" "$p/scripts/check.sh"
   check "--update: HARNESS.md 갱신" cmp -s "$KIT/.harness/HARNESS.md" "$p/.harness/HARNESS.md"
   check "--update: templates/pr.md 갱신" cmp -s "$KIT/.harness/templates/pr.md" "$p/.harness/templates/pr.md"
-  check "--update: .bak 백업 (check.sh·HARNESS.md·pr.md)" test -f "$p/scripts/check.sh.bak" -a -f "$p/.harness/HARNESS.md.bak" -a -f "$p/.harness/templates/pr.md.bak"
+  local kv bd; kv=$(head -1 "$KIT/.harness/VERSION")
+  has "--update: 버전 전환 출력" "$out" "버전: v4.4.1 → v$kv"
+  has "--update: 완료 요약에 버전 전환" "$out" "업데이트 완료: v4.4.1 → v$kv"
+  check "--update: .harness/VERSION 갱신" cmp -s "$KIT/.harness/VERSION" "$p/.harness/VERSION"
+  bd=$(ls -d "$p"/.harness/.bak/*/ 2>/dev/null | head -1); bd=${bd%/}
+  check "--update: 백업 폴더 .harness/.bak/<시각>/ 하나" test "$(ls -d "$p"/.harness/.bak/*/ 2>/dev/null | grep -c .)" -eq 1
+  has "--update: 백업 위치 안내" "$out" "백업 위치: .harness/.bak/"
+  check "--update: 경로 보존 백업 (check.sh·HARNESS.md·pr.md·VERSION)" test -f "$bd/scripts/check.sh" -a -f "$bd/.harness/HARNESS.md" -a -f "$bd/.harness/templates/pr.md" -a -f "$bd/.harness/VERSION"
+  check "--update: 백업은 이전 내용" grep -qxF "# old" "$bd/scripts/check.sh"
   check_not "--update: scripts/neon.sh 제거" test -e "$p/scripts/neon.sh"
-  check "--update: neon.sh는 .bak으로 보관" test -f "$p/scripts/neon.sh.bak"
+  check "--update: neon.sh는 .harness/.bak/<시각>/scripts/로 보관" test -f "$bd/scripts/neon.sh"
+  eq "--update: 산재 *.bak 파일 0건" "$(cd "$p" && find . -path ./.git -prune -o -type f -name '*.bak' -print)" ""
+  check "--update: .harness/.bak/는 gitignore" git -C "$p" check-ignore -q .harness/.bak/x
   eq "--update: 사용자 파일·smoke.d 보존" "$(cd "$p" && cksum AGENTS.md harness.conf .harness/models.env .harness/NEXT.md .env.example .claude/settings.json scripts/smoke.d/*)" "$before"
   out=$(install_kit "$p" --update 2>&1)
   lacks "--update 2회째: 갱신할 파일 없음" "$out" "키트 소유 파일 갱신"
+  # VERSION이 없던 예전 설치 → unknown → v<새 버전>
+  rm -f "$p/.harness/VERSION"
+  out=$(install_kit "$p" --update 2>&1)
+  has "--update: VERSION 없음 → unknown → v<새 버전>" "$out" "버전: unknown → v$kv"
+  check "--update: 없던 VERSION 새로 복사" test -f "$p/.harness/VERSION"
 }
 
 t_install_hooks() {
@@ -274,11 +325,32 @@ t_install_guard() {
   echo 'DECIDER_PROVIDER="jev"' >"$kc/.harness/models.local.env"; echo 'X=1' >"$kc/.env"; echo 'X=1' >"$kc/.env.local"
   echo '{}' >"$kc/.harness/metrics/probe-latest.json"; echo 'T1' >"$kc/.harness/reviews/.pending"; echo 'r' >"$kc/.harness/reviews/T1.md"
   echo 'b' >"$kc/scripts/check.sh.bak"
+  mkdir -p "$kc/.harness/.bak/20260101-000000"; echo 'd' >"$kc/.harness/.bak/20260101-000000/dummy"
   p=$(new_proj artifacts); "$kc/install.sh" "$p" --non-interactive >/dev/null 2>&1
-  for f in .harness/models.local.env .env .env.local .harness/metrics .harness/reviews/.pending .harness/reviews/T1.md scripts/check.sh.bak; do
+  for f in .harness/models.local.env .env .env.local .harness/metrics .harness/reviews/.pending .harness/reviews/T1.md scripts/check.sh.bak .harness/.bak; do
     [[ -e $p/$f ]] && bad "키트 실행 산출물 미복사: $f"
   done
-  ok "키트 실행 산출물·개인 파일 미복사 (models.local.env·.env*·metrics·리뷰 결과·.bak)"
+  ok "키트 실행 산출물·개인 파일 미복사 (models.local.env·.env*·metrics·리뷰 결과·.bak·.harness/.bak/)"
+  eq "키트 .harness/.bak/ 제외: dry-run 목록에도 없음" "$("$kc/install.sh" "$(new_proj artifacts-dry)" --dry-run 2>&1 | grep -c '\.harness/\.bak/2026')" "0"
+  # 개인 설정 옵션(--main·--review·--orch): 키트 폴더의 개인 설정(jev)이 섞이지 않는다
+  local s1 rc
+  p=$(new_proj cfgdry); s1=$(snap "$p")
+  out=$("$kc/install.sh" "$p" --dry-run --main antigravity 2>&1); eq "install --dry-run --main: exit 0" "$?" "0"
+  eq "install --dry-run --main: 대상 변경 0건" "$(snap "$p")" "$s1"
+  has "install --dry-run --main: 예정 내용 출력" "$out" 'MAIN_VENDOR="antigravity"'
+  lacks "install --dry-run --main: 키트 폴더 models.local.env 미노출" "$out" "DECIDER_PROVIDER"
+  out=$("$kc/install.sh" "$p" --non-interactive --main gemini 2>&1); rc=$?
+  eq "install --main gemini: exit 2" "$rc" "2"
+  eq "install --main gemini: 대상 변경 0건" "$(snap "$p")" "$s1"
+  p=$(new_proj cfgset)
+  out=$("$kc/install.sh" "$p" --non-interactive --main codex --review claude/default:medium 2>&1); eq "install --main --review: exit 0" "$?" "0"
+  has_line "install --main: models.local.env 생성" "$p/.harness/models.local.env" 'MAIN_VENDOR="codex"'
+  has_line "install --review: models.local.env 생성" "$p/.harness/models.local.env" 'ROLE_REVIEW="claude/default:medium"'
+  lacks "install --main: 키트 폴더 개인 설정 미복사" "$(cat "$p/.harness/models.local.env")" "DECIDER_PROVIDER"
+  eq "install --main: doctor.sh --cli 출력 1회" "$(grep -c '교차 리뷰 CLI:' <<<"$out")" "1"
+  out=$("$KIT/install.sh" "$p" --update --main codex 2>&1); rc=$?
+  eq "install --update --main: exit 2" "$rc" "2"
+  has "install --update --main: 안내" "$out" "--update와 설정 옵션(--main·--review·--orch)은 함께 쓸 수 없음"
   check "키트 실행 산출물 제외해도 .env.example은 복사" test -f "$p/.env.example"
   check "키트 실행 산출물 제외해도 reviews/done/.gitkeep 유지" test -e "$p/.harness/reviews/done/.gitkeep"
   # 키트를 프로젝트 안에 클론한 경우
@@ -363,6 +435,7 @@ EOF
   check "cli: codex 세션 미저장 --ephemeral" grep -qxF -- "--ephemeral" "$argv"
   out=$(cd "$p" && PATH="$P2" scripts/review-status.sh 2>&1)
   has "review-status.sh: 판정 읽기" "$out" "판정: PASS"
+  lacks "review-status.sh: !! 없으면 가이드 안내 없음" "$out" "TROUBLESHOOTING"
   out=$(cd "$p" && PATH="$P2" scripts/review-status.sh --done T1 2>&1)
   check "review-status.sh --done: done/으로 이동" test -f "$p/.harness/reviews/done/T1.md"
   rm -f "$argv"
@@ -392,6 +465,96 @@ EOF
   echo "usage limit reached" >"$p/.harness/reviews/T4.md"
   out=$(cd "$p" && PATH="$P2" scripts/review-status.sh 2>&1)
   has "review-status.sh: 끝났는데 판정 줄 없음 → !!" "$out" "!! T4: 에이전트가 끝났는데 판정 줄이 없음"
+  has "review-status.sh: !! 있으면 문제 해결 가이드 안내" "$out" "참고: .harness/TROUBLESHOOTING.md"
+  out=$(cd "$p" && PATH="$P2" ROLE_TASK="gemini/default" scripts/dispatch.sh task T5 "요약" 2>&1)
+  has "dispatch.sh: 실패 시 문제 해결 가이드 안내" "$out" "문제 해결 가이드: .harness/TROUBLESHOOTING.md"
+  out=$(cd "$p" && PATH="$P2" DRY_RUN=1 scripts/dispatch.sh task T6 "요약" 2>&1)
+  lacks "dispatch.sh DRY_RUN: 가이드 안내 없음" "$out" "TROUBLESHOOTING"
+  out=$(cd "$p" && PATH="$P2" scripts/dispatch.sh review T7 "bad-range" 2>&1)
+  lacks "dispatch.sh: 입력 형식 오류는 가이드 안내 없음" "$out" "TROUBLESHOOTING"
+}
+
+# ── 개인 설정 도우미 (scripts/configure.sh) ─────────────────────
+t_configure() {
+  local p q out rc m0 s1 kc lf
+  p=$(new_proj configure); install_kit "$p" >/dev/null 2>&1
+  lf="$p/.harness/models.local.env"; m0=$(cksum <"$p/.harness/models.env")
+  out=$(cd "$p" && scripts/configure.sh --show 2>&1); eq "configure --show: exit 0" "$?" "0"
+  has "configure --show: models.env 기본값과 출처" "$out" "codex/default:medium"
+  has "configure --show: 실효 교차 리뷰 슬롯" "$out" "실제 교차 리뷰 슬롯: codex/default:medium"
+  out=$(cd "$p" && MAIN_VENDOR=codex scripts/configure.sh --show 2>&1)
+  has "configure --show: 같은 벤더면 FALLBACK 사용 표시" "$out" "실제 교차 리뷰 슬롯: claude/default:medium (ROLE_REVIEW가 메인"
+  has "configure --show: 환경변수 출처" "$out" "(환경변수)"
+  # dry-run: 0변경
+  out=$(cd "$p" && scripts/configure.sh --dry-run --main codex --review claude/default:medium 2>&1); eq "configure --dry-run: exit 0" "$?" "0"
+  has "configure --dry-run: 예정 내용" "$out" 'ROLE_REVIEW="claude/default:medium"'
+  check_not "configure --dry-run: models.local.env 미생성" test -e "$lf"
+  # 저장: agy → antigravity 정규화, models.env 무변경, --no-doctor면 확인 생략
+  out=$(cd "$p" && scripts/configure.sh --main agy --review claude/default:medium --orch paseo --no-doctor 2>&1); eq "configure 저장: exit 0" "$?" "0"
+  has_line "configure: agy → antigravity" "$lf" 'MAIN_VENDOR="antigravity"'
+  has_line "configure: ORCH_BACKEND" "$lf" 'ORCH_BACKEND="paseo"'
+  eq "configure: models.env 무변경" "$(cksum <"$p/.harness/models.env")" "$m0"
+  lacks "configure --no-doctor: doctor.sh 미실행" "$out" "교차 리뷰 CLI:"
+  eq "configure: load_models 값 일치" "$(cd "$p" && bash -c 'source scripts/lib.sh; load_models; echo "$MAIN_VENDOR $ROLE_REVIEW $ORCH_BACKEND"')" "antigravity claude/default:medium paseo"
+  out=$(cd "$p" && scripts/configure.sh --orch cli 2>&1)
+  has "configure 저장 뒤 doctor.sh --cli 실행" "$out" "교차 리뷰 CLI:"
+  # 업서트: 사용자 주석·다른 변수 보존, export·중복 정의 정리
+  printf '# 내 메모\nexport ROLE_REVIEW=codex/old\nDISPATCH_INLINE_BYTES=16384\nROLE_REVIEW="dup"\n' >"$lf"
+  (cd "$p" && scripts/configure.sh --review codex/default:high --no-doctor >/dev/null 2>&1)
+  has_line "configure 업서트: 주석 보존" "$lf" "# 내 메모"
+  has_line "configure 업서트: 다른 변수 보존" "$lf" "DISPATCH_INLINE_BYTES=16384"
+  eq "configure 업서트: export·중복 → 큰따옴표 한 줄" "$(grep -c 'ROLE_REVIEW' "$lf")·$(grep -c '^ROLE_REVIEW="codex/default:high"$' "$lf")" "1·1"
+  # 잘못된 입력·상호 배타 옵션 → exit 2, 파일 무변경
+  s1=$(cksum <"$lf")
+  for args in "--main gemini" "--review google/default" "--review claude/a;id" "--orch nonexistent" "--show --main codex" "--review claude" "--mode loud" "--bogus"; do
+    (cd "$p" && scripts/configure.sh $args --no-doctor >/dev/null 2>&1); rc=$?
+    eq "configure $args → exit 2" "$rc" "2"
+  done
+  eq "configure 잘못된 입력: 파일 무변경" "$(cksum <"$lf")" "$s1"
+  # thinking 호환성 경고(cli 어댑터 기준, 저장은 한다)
+  out=$(cd "$p" && scripts/configure.sh --review codex/default:max --no-doctor 2>&1); eq "configure codex:max: exit 0" "$?" "0"
+  has "configure: codex max thinking 경고" "$out" "codex는 max thinking 미지원"
+  out=$(cd "$p" && scripts/configure.sh --review claude/default:minimal --no-doctor 2>&1)
+  has "configure: claude minimal thinking 경고" "$out" "minimal thinking 미지원"
+  out=$(cd "$p" && scripts/configure.sh --main claude --review claude/default:medium --no-doctor 2>&1)
+  has "configure: 같은 벤더 리뷰 경고" "$out" "교차 검증이 아님"
+  # 의사결정 레이어: jev → URL 자동, 키 안내는 시크릿 파일(.env.example 무변경)
+  s1=$(cksum <"$p/.env.example")
+  out=$(cd "$p" && scripts/configure.sh --decider jev --mode escalate --no-doctor 2>&1)
+  has_line "configure --decider jev: URL 자동" "$lf" 'DECIDER_BASE_URL="https://api.typesafe.ai/v1/systemone"'
+  has "configure --decider jev: 시크릿 파일 경로 안내" "$out" "$TMP/ws/.secrets/configure.env"
+  eq "configure --decider jev: .env.example 무변경" "$(cksum <"$p/.env.example")" "$s1"
+  # --root: 키트 폴더의 개인 설정을 읽지 않고, 시크릿 안내도 대상 기준
+  kc="$TMP/kitcopy-cfg"; rsync -a --exclude .git "$KIT/" "$kc/"
+  printf 'DECIDER_PROVIDER="jev"\nROLE_REVIEW="kit/leak"\n' >"$kc/.harness/models.local.env"
+  q="$TMP/ws/cfgroot"; rm -rf "$q"; mkdir -p "$q"; s1=$(snap "$q")
+  out=$("$kc/scripts/configure.sh" --root "$q" --dry-run --no-doctor --main codex --decider jev 2>&1); eq "configure --root --dry-run: exit 0" "$?" "0"
+  lacks "configure --root: 키트 local 값 미노출" "$out" "kit/leak"
+  has "configure --root: 시크릿 안내는 대상 기준" "$out" "$TMP/ws/.secrets/cfgroot.env"
+  eq "configure --root --dry-run: 대상 변경 0건" "$(snap "$q")" "$s1"
+  out=$("$kc/scripts/configure.sh" --root "$q" --show 2>&1)
+  has "configure --root --show: 대상에 models.env 없으면 키트 기본값" "$out" "models.env(키트 기본)"
+  lacks "configure --root --show: 키트 local 값 미노출" "$out" "kit/leak"
+  # --reset
+  out=$(cd "$p" && scripts/configure.sh --reset --dry-run 2>&1)
+  check "configure --reset --dry-run: 파일 유지" test -f "$lf"
+  check_not "configure --reset --dry-run: 백업 폴더 미생성" test -e "$p/.harness/.bak"
+  out=$(cd "$p" && scripts/configure.sh --reset --no-doctor 2>&1); eq "configure --reset: exit 0" "$?" "0"
+  check_not "configure --reset: models.local.env 제거" test -e "$lf"
+  check "configure --reset: .harness/.bak/<시각>/.harness/models.local.env 백업" bash -c 'ls "$1"/.harness/.bak/*/.harness/models.local.env >/dev/null 2>&1' _ "$p"
+  rm -rf "$p/.harness/.bak"
+  out=$(cd "$p" && scripts/configure.sh --reset 2>&1)
+  has "configure --reset: 없으면 이미 기본값" "$out" "이미 기본값"
+  check_not "configure --reset: 없으면 백업 폴더 미생성" test -e "$p/.harness/.bak"
+  # jq 없는 PATH · 대화형(파이프 입력, paseo·벤더 CLI 없는 PATH에서 질문 순서 고정)
+  path_without "$TMP/cfg-nocli" jq claude codex agy paseo gemini
+  out=$(cd "$p" && PATH="$TMP/cfg-nocli" scripts/configure.sh --main codex --review claude/default:low --no-doctor 2>&1); eq "configure: jq 없는 PATH exit 0" "$?" "0"
+  rm -f "$lf"
+  out=$(cd "$p" && printf '2\nclaude\n\n\n' | PATH="$TMP/cfg-nocli" scripts/configure.sh --no-doctor 2>&1); eq "configure 대화형: exit 0" "$?" "0"
+  has_line "configure 대화형: 메인 codex" "$lf" 'MAIN_VENDOR="codex"'
+  has_line "configure 대화형: 리뷰어 claude" "$lf" 'ROLE_REVIEW="claude/default:medium"'
+  has_line "configure 대화형: 보조 슬롯도 맞춤" "$lf" 'ROLE_AUDIT="claude/default:high"'
+  lacks "configure 대화형: paseo 없으면 오케스트레이터 질문 생략" "$out" "1) cli 2) paseo"
 }
 
 # path_without <폴더> <제외할 명령...>: PATH의 실행 파일 중 지정한 것만 뺀 bin 폴더를 만든다
@@ -410,7 +573,11 @@ path_without() {
 }
 
 t_examples() {
-  local f n
+  local f n out
+  f="$KIT/examples/custom-orch.sh"
+  check "examples/custom-orch.sh: bash 문법" /bin/bash -n "$f"
+  out=$(bash -c 'source "$1" >/dev/null 2>&1; for fn in orch_available orch_mode orch_run orch_state orch_stop orch_archive; do declare -F "$fn" >/dev/null || echo "$fn"; done' _ "$f")
+  eq "examples/custom-orch.sh: 필수 함수 6개 정의" "$out" ""
   for f in "$KIT"/examples/*/AGENTS.md; do
     n=$(wc -l <"$f" | tr -d ' '); check "예시 ${f#"$KIT"/}: 150줄 이하 ($n)" test "$n" -le 150
   done
@@ -435,13 +602,37 @@ t_doctor() {
   has "doctor.sh: 훅 연결 확인" "$out" "pre-commit 훅 연결됨"
   has "doctor.sh: 시크릿 점검 요약" "$out" "시크릿 점검"
   has "doctor.sh: 의사결정 레이어 상태" "$out" "의사결정 레이어: 꺼짐"
+  has "doctor.sh: 키트 버전 헤더" "$(head -1 <<<"$out")" "harness-kit v$(head -1 "$KIT/.harness/VERSION")"
+  has "doctor.sh: WARN 있으면 문제 해결 가이드 안내" "$out" "문제 해결 가이드: .harness/TROUBLESHOOTING.md"
+  # Claude 차단 규칙: 빠지면 env-check WARN, doctor는 시크릿 WARN 한 건으로만 센다(내용은 들여 쓴 줄로)
+  cp "$p/.claude/settings.json" "$TMP/doctor-settings.json"
+  printf '{"permissions":{"deny":["Read(**/.env.example)"]}}\n' >"$p/.claude/settings.json"
+  out=$(cd "$p" && HARNESS_SECRET_FILE="$sec" scripts/env-check.sh 2>&1)
+  has "env-check.sh: 시크릿 폴더 deny 없음 경고" "$out" "WARN Claude deny 규칙에 시크릿 폴더 없음"
+  has "env-check.sh: .env.example만 있으면 .env deny 없음 경고" "$out" "WARN Claude deny 규칙에 .env 읽기 차단 없음"
+  out=$(cd "$p" && HARNESS_SECRET_FILE="$sec" scripts/doctor.sh 2>&1)
+  eq "doctor.sh: 시크릿 WARN 한 줄로만 집계" "$(grep -c '^\[WARN\] .*Claude deny' <<<"$out")" "0"
+  has "doctor.sh: env-check 경고 내용 연계" "$out" "· WARN Claude deny 규칙에 .env 읽기 차단 없음"
+  printf '{"permissions":{"deny":["Read(.env)","Read(../.secrets/**)"]}}\n' >"$p/.claude/settings.json"
+  lacks "env-check.sh: Read(.env) 인정" "$(cd "$p" && HARNESS_SECRET_FILE="$sec" scripts/env-check.sh 2>&1)" "Claude deny"
+  printf '{"permissions":{"deny":["Read(**/.env*)","Read(../.secrets/**)"]}}\n' >"$p/.claude/settings.json"
+  lacks "env-check.sh: Read(**/.env*) 인정" "$(cd "$p" && HARNESS_SECRET_FILE="$sec" scripts/env-check.sh 2>&1)" "Claude deny"
+  printf '{}\n' >"$p/.claude/settings.json"; mkdir -p "$HOME/.claude"; cp "$TMP/doctor-settings.json" "$HOME/.claude/settings.json"
+  lacks "env-check.sh: 전역 설정에 있으면 경고 없음" "$(cd "$p" && HARNESS_SECRET_FILE="$sec" scripts/env-check.sh 2>&1)" "Claude deny"
+  rm -f "$HOME/.claude/settings.json"; cp "$TMP/doctor-settings.json" "$p/.claude/settings.json"
   lacks "doctor.sh: 시크릿 값 미노출" "$out" "doctor-secret-value-123456"
   # CLI: codex가 없고 agy(Antigravity)만 있으면 → antigravity 슬롯으로 바꾸는 models.local.env 예시
   path_without "$TMP/nocli" claude codex agy gemini
   mkdir -p "$TMP/onlyagy"; printf '#!/bin/sh\nexit 0\n' >"$TMP/onlyagy/agy"; chmod +x "$TMP/onlyagy/agy"
   out=$(cd "$p" && PATH="$TMP/onlyagy:$TMP/nocli" scripts/doctor.sh --cli 2>&1)
   has "doctor.sh --cli: 교차 리뷰 CLI 없음 경고" "$out" "교차 리뷰 CLI 'codex'가 없음"
+  has "doctor.sh --cli: 빈 출력 CLI는 version unknown" "$out" "agy version unknown"
+  lacks "doctor.sh --cli: 문제 해결 가이드 줄 없음" "$out" "문제 해결 가이드"
   has "doctor.sh --cli: 설치된 agy로 antigravity 슬롯 예시" "$out" 'ROLE_REVIEW="antigravity/default:medium"'
+  mkdir -p "$TMP/vercli"; printf '#!/bin/sh\necho "codex-cli 9.9.9"\necho "second line"\n' >"$TMP/vercli/codex"; chmod +x "$TMP/vercli/codex"
+  out=$(cd "$p" && PATH="$TMP/vercli:$TMP/onlyagy:$TMP/nocli" scripts/doctor.sh --cli 2>&1)
+  has "doctor.sh --cli: 설치 CLI 버전 첫 줄" "$out" "codex codex-cli 9.9.9"
+  lacks "doctor.sh --cli: 버전 둘째 줄은 생략" "$out" "second line"
   out=$(cd "$p" && PATH="$TMP/onlyagy:$TMP/nocli" ROLE_REVIEW="gemini/default" scripts/doctor.sh --cli 2>&1)
   has "doctor.sh --cli: gemini 슬롯 지원 종료 안내" "$out" "지원 종료(Gemini CLI)"
   # 예전 gemini 바이너리가 남아 있어도 지원 종료로 보고, 바꿀 예시를 보여 준다(보조 슬롯 포함)
@@ -458,7 +649,7 @@ t_doctor() {
   # v4.4.1 외부 스킬 감지: 호스트 전역 스킬과 격리한 HOME에서 본다
   local fh="$TMP/fakehome" i
   mkskill() { mkdir -p "$1"; printf -- '---\nname: %s\ndescription: test\n---\n%s\n' "${1##*/}" "${2:-body}" >"$1/SKILL.md"; }
-  dr() { (cd "$p" && HOME="$fh" HARNESS_SECRET_FILE="$sec" "$@" scripts/doctor.sh 2>&1); }
+  dr() { (cd "$p" && HOME="$fh" CODEX_HOME="$fh/.codex" HARNESS_SECRET_FILE="$sec" "$@" scripts/doctor.sh 2>&1); }
   mkdir -p "$fh"
   out=$(dr env); has "doctor.sh 스킬: 없음 → 충돌·미연결 없음" "$out" "외부 스킬: 충돌·미연결 없음"
   mkskill "$fh/.agents/skills/poteto-mode"
@@ -485,6 +676,10 @@ t_doctor() {
   cp "$TMP/doctor-harness.conf" "$p/harness.conf"; rm -rf "$p/.cursor"
   for ((i = 1; i <= 20; i++)); do mkskill "$fh/.agents/skills/s$i"; done
   out=$(dr env ROLE_REVIEW="codex/default"); has "doctor.sh 스킬: codex 리뷰어 + 전역 스킬 20개 → 경고" "$out" "리뷰어(codex)가 읽는 전역 스킬 20개"
+  lacks "doctor.sh 스킬: 20개+ 경고 때 [OK] 함께 출력 안 함" "$out" "외부 스킬: 충돌·미연결 없음"
+  mkskill "$fh/.codex/skills/c1"
+  out=$(dr env ROLE_REVIEW="codex/default"); has "doctor.sh 스킬: CODEX_HOME 격리 (\$fh/.codex/skills 합산)" "$out" "리뷰어(codex)가 읽는 전역 스킬 21개"
+  rm -rf "$fh/.codex"
   out=$(dr env ROLE_REVIEW="antigravity/default"); has "doctor.sh 스킬: agy 리뷰어도 경고" "$out" "리뷰어(agy)가 읽는 전역 스킬 20개"
   out=$(dr env MAIN_VENDOR="codex" ROLE_REVIEW="codex/default" ROLE_REVIEW_FALLBACK="claude/default"); lacks "doctor.sh 스킬: claude 리뷰어면 경고 없음" "$out" "가 읽는 전역 스킬"
   rm -rf "$fh/.agents/skills/s20"
@@ -772,6 +967,7 @@ EOF
   lacks "metrics.sh --share: 리뷰 ID 제거" "$out" "JSHARE1"
   has "metrics.sh --share: 3절 집계는 유지" "$out" "BLOCKER·MAJOR 발생 1건"
   has "metrics.sh --share: 코드블록 시작" "$(head -1 <<<"$out")" '```text'
+  has "metrics.sh --share: 키트 버전" "$out" "kit=$(head -1 "$KIT/.harness/VERSION")"
   eq "metrics.sh --share: 코드블록 끝" "$(tail -1 <<<"$out")" '```'
   has "metrics.sh --share: 환경 한 줄" "$(sed -n 2p <<<"$out")" "환경: $(uname -s) · bash "
   has "metrics.sh --share: 의사결정 레이어 표시" "$out" "decider=jev/"
@@ -1256,7 +1452,7 @@ EOF
 }
 
 # ── 실행 ───────────────────────────────────────────────────────
-for t in t_meta t_install_empty t_install_stacks t_install_packs t_install_update t_install_hooks t_install_guard t_gates t_orch_cli t_examples t_doctor t_decider_off t_decider_jev t_extract_errors t_loop_guard t_dispatch_inline t_review_metrics t_antigravity; do
+for t in t_meta t_install_empty t_install_stacks t_install_packs t_install_update t_install_hooks t_install_guard t_configure t_gates t_orch_cli t_examples t_doctor t_decider_off t_decider_jev t_extract_errors t_loop_guard t_dispatch_inline t_review_metrics t_antigravity; do
   [[ -z $FILTER || $t == *"$FILTER"* ]] || continue
   echo; echo "## ${t#t_}"
   $t

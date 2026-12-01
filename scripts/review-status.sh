@@ -13,6 +13,8 @@ ITEM_RE='^[[:space:]]*([-*]|[0-9]+\.)?[[:space:]]*[*_]*\[(BLOCKER|MAJOR)\]'   # 
 LEVEL_RE='^[[:space:]]*([-*]|[0-9]+\.)?[[:space:]]*[*_]*\['   # 지적 항목 줄 앞부분(등급 이름은 뒤에 붙인다)
 PROMO_RE='^[[:space:]]*([-*]|[0-9]+\.)?[[:space:]]*[*_]*\[(BLOCKER|MAJOR|MINOR)\].*\[PROMOTE-TO-LINT\]'   # 지적 항목 줄 안의 승격 태그만 센다
 VERDICT_RE='^[[:space:]>*_-]*판정[[:space:]*_]*:'
+BANG=0   # !!(확인 필요)를 하나라도 출력했으면 끝에 문제 해결 가이드 경로를 덧붙인다
+flag() { echo "!! $*"; BANG=1; }
 
 field() { [[ -f $PENDING ]] || return 0; awk -F'\t' -v id="$1" -v n="$2" '$1==id{v=$n} END{print v}' "$PENDING"; }
 forget() { # forget <ID>: worktree 정리 + .pending에서 제거
@@ -26,7 +28,7 @@ rescue() { # rescue <ID> <worktree>
   [[ -n $2 && -d $2 ]] || return 1
   cand=$(find "$2" -maxdepth 4 -name "$1.md" -not -path '*/.git/*' 2>/dev/null | head -1)
   [[ -n $cand ]] || return 1
-  mv "$cand" "$REVIEWS/$1.md"; echo "!! $1: 결과가 worktree 안(${cand#$2/})에 있어 옮김 — 리허설이면 OUT 경로 쓰기 권한 확인"
+  mv "$cand" "$REVIEWS/$1.md"; flag "$1: 결과가 worktree 안(${cand#$2/})에 있어 옮김 — 리허설이면 OUT 경로 쓰기 권한 확인"
 }
 # 판정 파싱 실패·불일치 때 의사결정 레이어로 보조 판정(DECIDER_PROVIDER가 none이 아닐 때만, 레닥션된 리뷰 발췌가 외부로 전송됨)
 #   DECIDER_MODE가 escalate·enforce면 화면에 보이고, shadow(기본)면 .harness/metrics/decisions.jsonl에 기록만 한다
@@ -93,10 +95,10 @@ while IFS=$'\037' read -r id start wt agent _range_sha; do
   if [[ ! -f $f ]]; then
     st=$(orch_state "${agent:-}")
     case $st in
-      perm)  echo "!! $id: 권한 승인 대기 중 — $ORCH_NAME 에서 확인(사용자에게 알린다)" ;;
-      ended) echo "!! $id: 에이전트가 끝났는데 결과 파일 없음 — RETRY=1로 한 번만 재실행, 또 실패하면 --drop" ;;
-      gone)  echo "!! $id: 에이전트를 찾을 수 없음 — RETRY=1로 재실행하거나 --drop" ;;
-      *)     if (( min >= STALE_MIN )); then echo "!! $id: ${min}분째 미도착($st) — $ORCH_NAME 에서 확인 후 RETRY=1 또는 --drop"
+      perm)  flag "$id: 권한 승인 대기 중 — $ORCH_NAME 에서 확인(사용자에게 알린다)" ;;
+      ended) flag "$id: 에이전트가 끝났는데 결과 파일 없음 — RETRY=1로 한 번만 재실행, 또 실패하면 --drop" ;;
+      gone)  flag "$id: 에이전트를 찾을 수 없음 — RETRY=1로 재실행하거나 --drop" ;;
+      *)     if (( min >= STALE_MIN )); then flag "$id: ${min}분째 미도착($st) — $ORCH_NAME 에서 확인 후 RETRY=1 또는 --drop"
              else echo ".. $id: 진행 중 (${min}분)"; fi ;;
     esac
     continue
@@ -107,8 +109,8 @@ while IFS=$'\037' read -r id start wt agent _range_sha; do
     st=$(orch_state "${agent:-}")
     head1=$(grep -m1 -vE '^[[:space:]]*$' "$f" | cut -c1-100 || true)
     case $st in
-      ended|gone) echo "!! $id: 에이전트가 끝났는데 판정 줄이 없음(오류·한도 초과일 수 있음: \"$head1\") — 원인을 해결한 뒤 --drop $id, 새 ID로 다시 띄운다" ;;
-      *) if (( min >= STALE_MIN )); then echo "!! $id: ${min}분째 판정 줄 없음($st) — $ORCH_NAME 에서 확인 후 --drop $id, 새 ID로 다시 띄운다"
+      ended|gone) flag "$id: 에이전트가 끝났는데 판정 줄이 없음(오류·한도 초과일 수 있음: \"$head1\") — 원인을 해결한 뒤 --drop $id, 새 ID로 다시 띄운다" ;;
+      *) if (( min >= STALE_MIN )); then flag "$id: ${min}분째 판정 줄 없음($st) — $ORCH_NAME 에서 확인 후 --drop $id, 새 ID로 다시 띄운다"
          else echo ".. $id: 작성 중 (${min}분)"; fi ;;
     esac
     continue
@@ -120,8 +122,9 @@ while IFS=$'\037' read -r id start wt agent _range_sha; do
   echo "== $id — $verdict$tag"
   [[ -z $items ]] || echo "$items" | sed 's/^/   /'
   case $verdict in
-    *FIX_REQUIRED*) [[ -n $items ]] || { echo "!! $id: FIX_REQUIRED인데 BLOCKER·MAJOR 줄을 못 찾음 — 원문의 지적 목록 확인"; assist "$f" "$id"; } ;;
-    *PASS*|*DONE*)  [[ -z $items ]] || { echo "!! $id: 판정은 통과인데 BLOCKER·MAJOR 줄이 있음 — 원문 확인"; assist "$f" "$id"; } ;;
-    *)              echo "!! $id: 알 수 없는 판정 형식 — 원문 확인"; assist "$f" "$id" ;;
+    *FIX_REQUIRED*) [[ -n $items ]] || { flag "$id: FIX_REQUIRED인데 BLOCKER·MAJOR 줄을 못 찾음 — 원문의 지적 목록 확인"; assist "$f" "$id"; } ;;
+    *PASS*|*DONE*)  [[ -z $items ]] || { flag "$id: 판정은 통과인데 BLOCKER·MAJOR 줄이 있음 — 원문 확인"; assist "$f" "$id"; } ;;
+    *)              flag "$id: 알 수 없는 판정 형식 — 원문 확인"; assist "$f" "$id" ;;
   esac
 done < <(tr '\t' '\037' <"$PENDING")
+if (( BANG )); then echo "참고: .harness/TROUBLESHOOTING.md (!! 항목 해결 방법)"; fi

@@ -3,7 +3,8 @@
 #   scripts/doctor.sh          전체 점검
 #   scripts/doctor.sh --cli    교차 리뷰 CLI 점검만(install.sh가 설치 끝에 부른다)
 # 항목: AGENTS.md 빈칸·크기 / harness.conf·stacks.conf 명령 / pre-commit 훅 / 시크릿(scripts/env-check.sh 요약)
-#       / 역할 슬롯의 CLI 설치·교차 벤더 / 의사결정 레이어 설정 / 외부 스킬(충돌·검증 스킬 미연결·리뷰어 스킬 부담, 감지만)
+#       / 역할 슬롯의 CLI 설치·버전·교차 벤더 / 의사결정 레이어 설정 / 외부 스킬(충돌·검증 스킬 미연결·리뷰어 스킬 부담, 감지만)
+# WARN·FAIL이 있으면 마지막에 문제 해결 가이드(.harness/TROUBLESHOOTING.md) 경로를 한 줄 덧붙인다.
 # 표시: [OK] [WARN] [FAIL] [INFO]. FAIL(env-check FAIL)이 있으면 exit 1, 그 외 0. jq·외부 CLI 없이 동작한다.
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
@@ -23,15 +24,34 @@ info() { echo "[INFO] $*"; }
 
 # slot_vendor(교차 검증 벤더)·slot_cli(실행 명령)는 lib.sh에 있다(dispatch.sh와 같은 규칙)
 
+# cli_version <명령>: --version 첫 줄(3초 제한, 표준 입력 없음). 실행 실패·빈 출력이면 version unknown
+#   구버전 CLI는 키트가 쓰는 플래그(--disable-slash-commands·--ephemeral 등)를 몰라 리뷰가 실패한다 → 버전을 같이 보여 준다
+cli_version() {
+  local tmp pid i v=""
+  tmp=$(mktemp "${TMPDIR:-/tmp}/harness-ver.XXXXXX") || { echo "version unknown"; return 0; }
+  "$1" --version </dev/null >"$tmp" 2>&1 &
+  pid=$!
+  for ((i = 0; i < 30; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  if kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+  elif wait "$pid" 2>/dev/null; then v=$(awk 'NR == 1 { print }' "$tmp" | tr -d '\r' | cut -c1-60); fi
+  rm -f "$tmp"
+  echo "${v:-version unknown}"
+}
+
 check_cli() {
   local installed="" c rv fb eff effv effc slot name missing="" dep=""
   for c in claude codex agy; do command -v "$c" >/dev/null && installed="$installed $c"; done   # agy = Antigravity CLI
   installed=${installed# }
   if [[ $ORCH_BACKEND == paseo ]]; then
-    if command -v paseo >/dev/null; then ok "오케스트레이터: paseo 설치됨"; else warn "오케스트레이터 paseo가 없음 → 설치하거나 models.local.env에서 ORCH_BACKEND=\"cli\""; fi
+    if command -v paseo >/dev/null; then ok "오케스트레이터: paseo 설치됨 ($(cli_version paseo))"; else warn "오케스트레이터 paseo가 없음 → 설치하거나 models.local.env에서 ORCH_BACKEND=\"cli\""; fi
     return
   fi
   info "설치된 에이전트 CLI: ${installed:-없음} (메인: $MAIN_VENDOR)"
+  if [[ -n $installed ]]; then
+    local vers=""
+    for c in $installed; do vers="${vers:+$vers · }$c $(cli_version "$c")"; done
+    info "CLI 버전: $vers"
+  fi
   # 리뷰 슬롯: 메인과 같은 벤더면 대체 슬롯으로 바뀐다(dispatch.sh)
   rv=${ROLE_REVIEW:-}; fb=${ROLE_REVIEW_FALLBACK:-}; eff=$rv
   [[ $(slot_vendor "$rv") == "$MAIN_VENDOR" && -n $fb ]] && eff=$fb
@@ -66,7 +86,8 @@ check_cli() {
 
 if (( ONLY_CLI )); then echo "교차 리뷰 CLI:"; check_cli; exit 0; fi
 
-echo "하네스 진단: $(repo_name)"
+KV=$(kit_version); [[ $KV == unknown ]] || KV="v$KV"
+echo "하네스 진단: $(repo_name) · harness-kit $KV"
 # 1. 상시 로드 문서
 if [[ -f AGENTS.md ]]; then
   ph=$(grep -oE '<[^<>`]{2,}>' AGENTS.md | grep -vxF '<...>' | grep -c . || true)
@@ -120,6 +141,11 @@ if [[ -x $ROOT/scripts/env-check.sh ]] && git rev-parse --is-inside-work-tree >/
   if (( ec_rc != 0 || ef > 0 )); then fail "시크릿 점검 FAIL ${ef}건 — scripts/env-check.sh로 자세히 본다"
   elif (( ew > 0 )); then warn "시크릿 점검 WARN ${ew}건 — scripts/env-check.sh로 확인한다"
   else ok "시크릿 점검 통과 (scripts/env-check.sh)"; fi
+  # 건수는 위 한 줄로만 센다(중복 카운트 없음). 내용(이름·경로만)은 최대 5줄 덧붙인다
+  grep -E '^(FAIL|WARN) ' <<<"$ec" | head -5 | sed 's/^/       · /'
+elif [[ -f $ROOT/.claude/settings.json ]]; then
+  # Git 저장소가 아니면 env-check.sh가 돌지 않으므로 Claude 차단 규칙만 직접 본다
+  while IFS= read -r m; do [[ -n $m ]] && warn "$m"; done < <(claude_deny_gaps)
 fi
 
 # 5. 교차 리뷰 CLI
@@ -140,7 +166,7 @@ fi
 #    ① 하네스와 충돌하는 스킬 ② 검증 스킬(verify-*)이 있는데 harness.conf 미연결 ③ codex·agy 리뷰어가 읽는 전역 스킬이 많음
 skill_count() { local d n=0; for d in "$1"/*/; do [[ -f ${d}SKILL.md ]] && n=$((n + 1)); done; echo "$n"; }
 check_skills() {
-  local roots=() r d name hits="" vhits="" rv fb eff effc n line
+  local roots=() r d name hits="" vhits="" rv fb eff effc n line many=0
   local codex_home=${CODEX_HOME:-$HOME/.codex}
   # 전역: ~/.gemini/config/skills는 agy(Antigravity CLI)의 스킬 경로다(Gemini CLI 지원이 아님)
   for r in "$HOME/.agents/skills" "$HOME/.claude/skills" "$codex_home/skills" "$HOME/.gemini/config/skills" \
@@ -181,13 +207,16 @@ check_skills() {
     n=$(skill_count "$HOME/.agents/skills")
     [[ $effc == codex ]] && n=$((n + $(skill_count "$codex_home/skills")))
     if (( n >= 20 )); then
+      many=1
       warn "리뷰어($effc)가 읽는 전역 스킬 ${n}개 — 리뷰 호출마다 입력이 늘어난다. 메인이 Claude면 외부 스킬은 ~/.claude/skills에 둔다(codex·agy는 읽지 않음)"
     fi
   fi
-  [[ -n $hits || ( -n $vhits && -z $VC && -z $SC ) ]] || ok "외부 스킬: 충돌·미연결 없음"
+  [[ -n $hits || ( -n $vhits && -z $VC && -z $SC ) ]] || (( many )) || ok "외부 스킬: 충돌·미연결 없음"
 }
 check_skills
 
 echo
-if (( N_FAIL )); then echo "결과: FAIL ${N_FAIL}건 / WARN ${N_WARN}건"; exit 1; fi
+GUIDE="문제 해결 가이드: .harness/TROUBLESHOOTING.md"
+if (( N_FAIL )); then echo "결과: FAIL ${N_FAIL}건 / WARN ${N_WARN}건"; echo "$GUIDE"; exit 1; fi
 echo "결과: OK (WARN ${N_WARN}건은 확인 후 판단)"
+(( N_WARN == 0 )) || echo "$GUIDE"

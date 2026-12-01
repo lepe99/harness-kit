@@ -174,6 +174,17 @@ slot_vendor() {
 # slot_cli <슬롯>: 그 슬롯을 띄우는 cli 어댑터 명령 이름(claude | codex | agy | <provider>)
 slot_cli() { case ${1%%/*} in claude|anthropic) echo claude ;; codex|openai) echo codex ;; antigravity|agy) echo agy ;; *) echo "${1%%/*}" ;; esac; }
 
+# kit_version: 설치된 키트 버전(.harness/VERSION 첫 줄). 없으면 unknown
+kit_version() { local v=""; [[ -f $HARNESS/VERSION ]] && v=$(head -1 "$HARNESS/VERSION" | tr -d '[:space:]'); echo "${v:-unknown}"; }
+# claude_deny_gaps: Claude Code 차단 규칙(.claude/settings*.json·~/.claude/settings.json)에 빠진 시크릿 보호를 한 줄씩 출력한다(jq 불필요).
+#   .env는 Read(...) 규칙에서 .env로 끝나거나 .env* 인 것만 인정한다(.env.example·.env.local만 있는 경우는 빠진 것으로 본다)
+claude_deny_gaps() {
+  local files=("$ROOT/.claude/settings.json" "$ROOT/.claude/settings.local.json" "$HOME/.claude/settings.json")
+  grep -qsF '.secrets/' "${files[@]}" || echo "Claude deny 규칙에 시크릿 폴더 없음 → README '보안' 절의 .claude/settings.json"
+  grep -qsE 'Read\([^)]*\.env(\*|\))' "${files[@]}" || echo "Claude deny 규칙에 .env 읽기 차단 없음 → .claude/settings.json permissions.deny에 \"Read(**/.env)\" 추가"
+  return 0
+}
+
 # json_str <문자열>: JSON 문자열 리터럴(따옴표 포함)로 출력한다. jq 없이 쓴다.
 json_str() {
   printf '%s' "$1" | awk 'BEGIN { ORS = "" } {

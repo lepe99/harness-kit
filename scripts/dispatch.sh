@@ -23,6 +23,8 @@ source "$ROOT/scripts/orch.sh"   # 오케스트레이터 디스패처: ORCH_BACK
 load_models
 
 usage() { sed -n '2,5p' "$0" >&2; exit 2; }
+# die_guide: 설정·실행 환경 문제로 띄우지 못할 때(입력 형식 오류가 아님) 문제 해결 가이드 경로를 함께 알린다
+die_guide() { echo "오류: $*" >&2; echo "  문제 해결 가이드: .harness/TROUBLESHOOTING.md" >&2; exit 1; }
 # 플래그는 위치와 무관하게 뺀다
 FAST=0; AUTO=${AUTO_ROUTE:-0}; args=()
 for a in "$@"; do
@@ -133,7 +135,7 @@ case $MODE in
   *) usage ;;
 esac
 [[ -n $COMMIT ]] || COMMIT=HEAD
-[[ -n $SLOT ]] || die "역할 슬롯이 비어 있음 (.harness/models.env 확인)"
+[[ -n $SLOT ]] || die_guide "역할 슬롯이 비어 있음 (.harness/models.env 확인)"
 
 # 교차 모델 검증: 리뷰어가 메인과 같은 벤더면 대체 슬롯으로
 if [[ $MODE == review && $(slot_vendor "$SLOT") == "$MAIN_VENDOR" ]]; then
@@ -237,14 +239,14 @@ done
 # 권한 모드: MODE_<provider> → 어댑터 기본값. 전체 권한(full-access·bypass)으로는 띄우지 않는다
 mode_var="MODE_$(printf '%s' "$PROVIDER" | tr -c 'A-Za-z0-9_' '_')"
 AGENT_MODE=${!mode_var:-$(orch_mode "$PROVIDER" || true)}
-[[ -n $AGENT_MODE || ${DRY_RUN:-} == 1 ]] || die "$PROVIDER 의 $ORCH_NAME 모드를 모름 → models.local.env에 $mode_var=<모드> (전체 권한 모드 금지)"
-case $AGENT_MODE in *[Ff]ull*|*[Bb]ypass*) die "$PROVIDER 모드 '$AGENT_MODE' 는 전체 권한 — 쓰지 않는다" ;; esac
+[[ -n $AGENT_MODE || ${DRY_RUN:-} == 1 ]] || die_guide "$PROVIDER 의 $ORCH_NAME 모드를 모름 → models.local.env에 $mode_var=<모드> (전체 권한 모드 금지)"
+case $AGENT_MODE in *[Ff]ull*|*[Bb]ypass*) die_guide "$PROVIDER 모드 '$AGENT_MODE' 는 전체 권한 — 쓰지 않는다" ;; esac
 
 if [[ ${DRY_RUN:-} == 1 ]]; then
   echo "# slot=$PROVIDER_MODEL thinking=${THINK:-기본} mode=${AGENT_MODE:-?} main=$MAIN_VENDOR" >&2
   printf '%s\n' "$PROMPT"; exit 0
 fi
-orch_available || die "$ORCH_NAME 없음 — 외부 에이전트를 띄울 수 없다"
+orch_available || die_guide "$ORCH_NAME 없음 — 외부 에이전트를 띄울 수 없다"
 
 WT="${TMPDIR:-/tmp}/harness-wt/$(repo_name)/$ID"
 if [[ -d $WT ]]; then git worktree remove --force "$WT" 2>/dev/null || { rm -rf "$WT"; git worktree prune; }; fi
@@ -252,8 +254,8 @@ mkdir -p "$(dirname "$WT")" "$REVIEWS/done"
 git worktree add --detach -q "$WT" "$SHA"
 
 AGENT=$(orch_run "$ID $MODE ($PROVIDER_MODEL)" "$PROVIDER_MODEL" "$AGENT_MODE" "$THINK" "$WT" "harness=$ID" "$PROMPT" "$OUT") \
-  || { git worktree remove --force "$WT"; die "$ORCH_NAME 실행 실패"; }
-[[ -n $AGENT ]] || { git worktree remove --force "$WT"; die "$ORCH_NAME 가 agent ID를 돌려주지 않음"; }
+  || { git worktree remove --force "$WT"; die_guide "$ORCH_NAME 실행 실패"; }
+[[ -n $AGENT ]] || { git worktree remove --force "$WT"; die_guide "$ORCH_NAME 가 agent ID를 돌려주지 않음"; }
 
 if [[ -f $PENDING ]]; then awk -F'\t' -v id="$ID" '$1!=id' "$PENDING" >"$PENDING.tmp" && mv "$PENDING.tmp" "$PENDING"; fi
 printf '%s\t%s\t%s\t%s\t%s\n' "$ID" "$(date +%s)" "$WT" "$AGENT" "$RANGE_SHA" >>"$PENDING"

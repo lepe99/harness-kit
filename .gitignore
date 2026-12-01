@@ -18,3 +18,4 @@
 .harness/reviews/done/*
 !.harness/reviews/done/.gitkeep
 reports/
+.harness/.bak/

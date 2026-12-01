@@ -51,7 +51,6 @@ body:
     attributes:
       label: scripts/metrics.sh --share 출력
       description: 출력 전체(```text 블록 포함)를 그대로 붙입니다
-      render: text
     validations:
       required: true
   - type: textarea
