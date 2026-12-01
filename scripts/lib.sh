@@ -53,6 +53,8 @@ CI_PATH_RE='(^|/)\.github/|(^|/)\.gitlab-ci\.ya?ml$|(^|/)\.circleci/|(^|/)Jenkin
 #     1순위 오류 줄 다음 4줄(빈 줄 제외) 안의 들여쓴 진단 설명 줄(symbol:·location:·required:·found:·reason:·where:·note:)은
 #     최대 2줄까지 그 오류 줄에 붙여, 오류 줄을 채택한 직후 2·3순위보다 먼저 예산을 잡는다(javac는 오류 → 소스 → 캐럿 → symbol: 순).
 #     그 사이에 다른 1순위 오류 줄이 나오면 앞 오류의 설명 줄 찾기를 멈춘다.
+#     Rust 패닉(`thread '…' panicked at 위치:`)은 1순위이고, 바로 다음 줄(패닉 메시지, Rust 1.73+ 형식)을 같은 방식으로 붙인다.
+#     cargo 진행 줄(`Compiling quick-error v2.0.1` 등)은 크레이트 이름에 error가 들어 있어도 오류로 보지 않는다.
 #     줄은 200바이트로 자르되 끝에 남은 불완전한 UTF-8 조각은 지운다(한글이 깨지지 않게).
 #     아무것도 안 걸리면 로그 끝(빈 줄 제외). 파일을 awk가 끝까지 읽으므로 SIGPIPE가 없다.
 #   정규식은 awk 리터럴로만 쓴다(-v로 넘기면 이스케이프가 먼저 풀린다). mawk 호환을 위해 {n} 반복 표기를 쓰지 않는다.
@@ -89,21 +91,25 @@ extract_errors() {
       }
     }
     /^[[:space:]]+at / { next }
+    /^[[:space:]]*(Compiling|Checking|Downloaded|Documenting|Fresh) [A-Za-z0-9_-]+ v[0-9]/ { next }   # cargo 진행 줄
     /^[[:space:]]+(symbol|location|required|found|reason|where|note):/ {   # 진단 설명 줄: 바로 앞 1순위 오류에 붙인다
       if (lastk1 && since <= 4 && nxl[lastk1] < 2) { nxl[lastk1]++; xl[lastk1, nxl[lastk1]] = NR; text[NR] = $0; next }
     }
+    lastk1 && lastk1 == panic && since == 1 && $0 !~ /panicked at / {   # Rust 패닉 메시지: 패닉 줄 바로 다음 줄
+      nxl[lastk1]++; xl[lastk1, nxl[lastk1]] = NR; text[NR] = $0; next
+    }
     {
       if ($0 ~ /[Ww]arning|WARN/) {   # 경고 줄: 명시적 오류 표지가 있을 때만 1순위
-        if ($0 ~ /(^|[^[:alnum:]_])ERROR(:|\[|[[:space:]]|$)|[A-Za-z0-9_]*Error:|(^|[^[:alnum:]_])error(:|\[)|[[:space:]]error[[:space:]][[:space:]]|FAIL|FATAL|Exception|Violation|panic:|fatal:|✖|✗/) k = 1
+        if ($0 ~ /(^|[^[:alnum:]_])ERROR(:|\[|[[:space:]]|$)|[A-Za-z0-9_]*Error:|(^|[^[:alnum:]_])error(:|\[)|[[:space:]]error[[:space:]][[:space:]]|FAIL|FATAL|Exception|Violation|panic:|panicked at |fatal:|✖|✗/) k = 1
         else k = 3
       }
-      else if ($0 ~ /(ERROR|Error)(:|\[|[[:space:]]|$)|(^|[^[:alnum:]_])error(:|\[|[[:space:]]|$)|FAIL|FATAL|Exception|Violation|panic:|fatal:|✖|✗|expected .* but was/) k = 1
+      else if ($0 ~ /(ERROR|Error)(:|\[|[[:space:]]|$)|(^|[^[:alnum:]_])error(:|\[|[[:space:]]|$)|FAIL|FATAL|Exception|Violation|panic:|panicked at |fatal:|✖|✗|expected .* but was/) k = 1
       else if ($0 ~ /[^[:space:]]+:[0-9]+/) k = 2
       else next
       if (k == 1) lastk1 = 0   # 새 오류 줄: 앞 오류의 설명 줄 찾기는 여기서 끝
       if (cnt[k] >= max) next
       cnt[k]++; idx[k, cnt[k]] = NR; text[NR] = $0
-      if (k == 1) { lastk1 = NR; since = 0 }
+      if (k == 1) { lastk1 = NR; since = 0; if ($0 ~ /panicked at /) panic = NR }
       if (cur && $0 ~ /^[[:space:]]/) { hdr[NR] = cur; text[cur] = curtext }
     }
     END {

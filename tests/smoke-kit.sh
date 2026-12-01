@@ -791,6 +791,18 @@ t_extract_errors() {
   printf '%s\n' 'A.java:1: error: one' 'B.java:2: error: two' '  symbol:   belongs to two' >"$TMP/two.log"
   out=$(ee "$TMP/two.log"); a=$(line_of "$out" "B.java:2"); b=$(line_of "$out" "belongs to two")
   check "다음 오류 줄이 나오면 그 오류에 붙음" test "$b" -eq $((a + 1))
+  # v4.4: Rust 패닉 줄은 1순위, 바로 다음 줄(패닉 메시지)을 붙인다
+  out=$(ee "$L/cargo-test.log")
+  has "cargo: 패닉 줄" "$out" "thread 'report::tests::totals_by_day' (4121) panicked at src/report.rs:88:9:"
+  a=$(line_of "$out" "panicked at src/report.rs"); b=$(line_of "$out" "assertion \`left == right\` failed: totals must include")
+  check "cargo: 패닉 메시지가 패닉 줄 바로 아래" test "$a" -gt 0 -a "$b" -eq $((a + 1))
+  lacks "cargo: 메시지 다음 줄(left:)은 붙이지 않음" "$out" "  left: 6"
+  lacks "cargo: 진행 줄(크레이트 이름의 error)은 오류가 아님" "$out" "quick-error v2.0.1"
+  lacks "cargo: 진행 줄(Checking …-error)은 오류가 아님" "$out" "proc-macro-error"
+  out=$(cd "$p" && bash -c 'source scripts/lib.sh; extract_errors "$1" 3' _ "$L/cargo-test.log")
+  has "예산 3줄: 패닉 줄 유지" "$out" "panicked at src/report.rs:88:9:"
+  has "예산 3줄: 패닉 메시지 유지" "$out" "totals must include the last day"
+  lacks "예산 3줄: 경고 줄은 밀려남" "$out" "unused variable"
 
   out=$(ee "$L/tsc.log")
   has "tsc: TS2322" "$out" "error TS2322"; has "tsc: TS7006" "$out" "error TS7006"

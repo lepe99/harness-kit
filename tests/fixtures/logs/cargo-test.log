@@ -1,0 +1,42 @@
+  Downloaded quick-error v2.0.1
+   Compiling serde v1.0.210
+   Compiling quick-error v2.0.1
+    Checking proc-macro-error v1.0.4
+   Compiling app v0.3.1 (/home/user/app)
+warning: unused variable: `limit`
+  --> src/report.rs:41:9
+   |
+41 |     let limit = 10;
+   |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_limit`
+   |
+   = note: `#[warn(unused_variables)]` on by default
+
+warning: `app` (lib) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.12s
+     Running unittests src/lib.rs (target/debug/deps/app-3f2a9c1d)
+
+running 6 tests
+test parser::tests::reads_empty_input ... ok
+test parser::tests::reads_header ... ok
+test report::tests::totals_by_day ... FAILED
+test report::tests::rounds_half_up ... ok
+test store::tests::rejects_unknown_key ... ok
+test store::tests::keeps_order ... ok
+
+failures:
+
+---- report::tests::totals_by_day stdout ----
+
+thread 'report::tests::totals_by_day' (4121) panicked at src/report.rs:88:9:
+assertion `left == right` failed: totals must include the last day
+  left: 6
+ right: 7
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    report::tests::totals_by_day
+
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `--lib`

@@ -1,7 +1,7 @@
 # harness-kit
 
 > **Claude Code · Codex · Antigravity CLI(agy)로 실제 프로젝트를 개발할 때 쓰는 경량 운영 하네스**  
-> 버전 **v4.3.0** (2026-12-01) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`examples/`](./examples/) · [MIT](./LICENSE)
+> 버전 **v4.4.0** (2026-12-01) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`examples/`](./examples/) · [MIT](./LICENSE)
 
 별도 서버나 프레임워크 없이, **짧은 규칙 파일(111줄)과 쉘 스크립트**를 프로젝트에 복사해 바로 씁니다.  
 핵심 목표는 세 가지입니다. **토큰은 아끼고, 시크릿은 지키고, 에이전트가 짠 코드의 품질을 기계적으로 끌어올리는 것.**
@@ -291,7 +291,7 @@ ROLE_REVIEW="claude/default:medium"  # 메인과 다른 벤더로 교차 검증
 
 ## 결정론적 게이트
 `scripts/check.sh`는 `harness.conf`의 `LINT_CMD` → `ARCH_CHECK_CMD` → `scripts/test.sh`를 순서대로 실행하고 단계별 1줄만 출력합니다. 실패 시 핵심 오류 최대 15줄과 로그 경로(`.harness/check.log`, `.harness/test.log`)를 보여 줍니다.
-- **오류 우선 추출**(`check.sh`·`test.sh`·`verify.sh`·`smoke.sh` 공통): 15줄은 ① 오류 줄(`error`·`Error:`·`FAIL`·`Exception`·`✖` 등) → ② `파일:줄` 위치 줄 → ③ 경고 줄 순으로 채우고 원래 순서대로 보여 줍니다. 경고가 앞에 많아도 실제 오류가 밀려나지 않고, ESLint처럼 파일 경로가 위 헤더 줄에만 있는 출력은 그 경로 줄도 함께 보여 줍니다. `test.sh`는 JUnit XML이 있으면 실패 목록을 먼저 씁니다.
+- **오류 우선 추출**(`check.sh`·`test.sh`·`verify.sh`·`smoke.sh` 공통): 15줄은 ① 오류 줄(`error`·`Error:`·`FAIL`·`Exception`·`✖` 등) → ② `파일:줄` 위치 줄 → ③ 경고 줄 순으로 채우고 원래 순서대로 보여 줍니다. 경고가 앞에 많아도 실제 오류가 밀려나지 않고, ESLint처럼 파일 경로가 위 헤더 줄에만 있는 출력은 그 경로 줄도 함께 보여 줍니다. javac의 `symbol:`·`location:` 설명 줄과 Rust 패닉(`panicked at …`) 다음 줄의 메시지는 오류 줄 바로 아래에 붙이고, cargo 진행 줄(`Compiling foo-error v1.0`)은 오류로 보지 않습니다. `test.sh`는 JUnit XML이 있으면 실패 목록을 먼저 씁니다.
   - 예전 방식이 필요하면 `CHECK_ERR_RE`(check·verify)·`FAIL_RE`(test)에 패턴을 지정합니다. 지정하면 그 패턴(`grep -E`)에 걸린 줄만 보여 줍니다.
   - `smoke.sh`는 빌드·기동 실패 때 `build.log`·`app.log`의 오류 줄을 함께 출력합니다. 앱은 시크릿과 함께 돌기 때문에 이 출력과 `test.sh --live` 출력은 시크릿 값을 `[REDACTED]`로 가립니다.
 - **반복 실패 루프 브레이커**(`scripts/loop-guard.sh`): 같은 원인의 실패가 **3회 연속**이면 `[loop-guard] ⚠ 동일 원인 실패 3회 연속(TEST) — …` 한 줄이 붙습니다. 같은 방향의 재시도를 멈추고 원인을 다시 보라는 신호입니다.
