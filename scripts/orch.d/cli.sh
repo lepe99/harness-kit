@@ -99,8 +99,16 @@ orch_run() {
       command -v jq >/dev/null || { echo "cli: antigravity(agy) 리뷰어는 jq가 필요함(표준 입력·응답이 JSON)" >&2; return 1; }
       argv=(agy --mode plan --sandbox --disable-slash-commands --settings "$_AGY_SETTINGS"
             --input-format stream-json --output-format stream-json)
-      [[ $model == default ]] || argv+=(--model "$model")
-      case $think in low|medium|high|xhigh|max) argv+=(--effort "$think"); think_used=1 ;; esac
+      # agy 모델 ID는 effort를 접미사로 가진다(gemini-…-low|medium|high|xhigh). 접미사와 다른 --effort를 함께 주면
+      # agy가 실행을 거절한다 → 접미사가 있으면 --effort 대신 같은 계열의 low·medium·high 변형으로 바꾼다(모든 계열에 있음).
+      # xhigh·max 등 변형이 없을 수 있는 값은 고정 모델 그대로 두고 thinking을 무시한다(로그에 남는다).
+      if [[ $model != default && $model =~ ^(.+)-(low|medium|high|xhigh|max)$ ]]; then
+        case $think in low|medium|high) model="${BASH_REMATCH[1]}-$think"; think_used=1 ;; esac
+        argv+=(--model "$model")
+      else
+        [[ $model == default ]] || argv+=(--model "$model")
+        case $think in low|medium|high|xhigh|max) argv+=(--effort "$think"); think_used=1 ;; esac
+      fi
       argv+=(-p ""); how=agy-json ;;   # -p는 값을 받는 옵션이라 빈 값을 준다(프롬프트는 표준 입력)
     gemini) echo "cli: gemini 슬롯은 지원 종료(Gemini CLI deprecated) — models.local.env의 ROLE_* 를 antigravity/<model>(agy)로 바꾼다" >&2; return 1 ;;
     *) echo "cli: 지원하지 않는 프로바이더 '$provider' (claude | codex | antigravity). models.local.env의 ROLE_* 슬롯을 바꾼다" >&2; return 1 ;;

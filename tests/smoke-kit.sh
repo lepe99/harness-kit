@@ -132,7 +132,12 @@ t_meta() {
 
   # 개인·사내 흔적 (패턴을 조각으로 만들어 이 파일 자신이 걸리지 않게 하고, tests/는 검색에서 뺀다)
   local pat="(^|[^[:alnum:]_])G""MS|ss""afy|gemini-4-n""eon|gemini-3\\.8|harness-kit-[a-z0-9-]+\\.md|하네스""백업|RETRO""SPECTIVE|/Us""ers/"
-  out=$(grep -rniE "$pat" "$KIT" --exclude-dir=.git --exclude-dir=tests 2>/dev/null || true)
+  # 배포되는 것은 추적 파일(+ 앞으로 커밋될 수 있는 미추적 파일)뿐이다. gitignore된 실행 산출물(.harness/test.log 등은 절대 경로를 담는다)은 보지 않는다
+  if git -C "$KIT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    out=$(cd "$KIT" && git ls-files -z --cached --others --exclude-standard -- . ':!tests' | xargs -0 grep -niE "$pat" -- 2>/dev/null || true)
+  else
+    out=$(grep -rniE "$pat" "$KIT" --exclude-dir=.git --exclude-dir=tests 2>/dev/null || true)
+  fi
   eq "개인·사내 흔적 0건" "$out" ""
 
   # Bash 3.2(UTF-8 로캘)는 $변수 바로 뒤의 한글·기호를 변수 이름의 일부로 읽어 unbound variable로 끝난다 → ${변수}로 쓴다
@@ -1384,6 +1389,17 @@ EOF
   lacks "agy: 명령 실행 기능이 있는 rg는 허용하지 않음" "$u" 'command(rg)'
   has "agy: 표준 입력 stream-json" "$u" "--input-format stream-json "
   has "agy: thinking → --effort (40줄 이하 diff라 low로 낮춤)" "$u" "--effort low "
+  # 모델 ID에 effort 접미사가 있으면 --effort 대신 같은 계열 변형으로 바꾼다(접미사와 다른 --effort는 agy가 거절)
+  (cd "$p" && PATH="$d:$PATH" ROLE_REVIEW="antigravity/gem-x-medium:medium" scripts/dispatch.sh review A1m HEAD~1..HEAD >/dev/null 2>&1)
+  check "agy 고정 모델: 결과 파일 생성" wait_file "$p/.harness/reviews/A1m.md"
+  u=$(tr '\n' ' ' <"$argv" 2>/dev/null)
+  has "agy 고정 모델: 40줄 이하 low → 같은 계열 low 변형" "$u" "--model gem-x-low "
+  lacks "agy 고정 모델: --effort를 함께 넘기지 않음" "$u" "--effort"
+  (cd "$p" && PATH="$d:$PATH" ROLE_REVIEW="antigravity/gem-x-high:high" DISPATCH_THINKING=xhigh scripts/dispatch.sh review A1x HEAD~1..HEAD >/dev/null 2>&1)
+  check "agy 고정 모델(xhigh): 결과 파일 생성" wait_file "$p/.harness/reviews/A1x.md"
+  u=$(tr '\n' ' ' <"$argv" 2>/dev/null)
+  has "agy 고정 모델: 변형이 없을 수 있는 xhigh는 고정 모델 유지" "$u" "--model gem-x-high "
+  lacks "agy 고정 모델(xhigh): --effort 없음" "$u" "--effort"
   lacks "agy: 전체 권한 플래그 없음" "$u" "dangerously"
   lacks "agy: 프롬프트를 인자로 넘기지 않음" "$u" "판정"
   has "agy: 프롬프트는 표준 입력" "$(cat "$stdin_copy" 2>/dev/null)" "판정"
