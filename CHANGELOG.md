@@ -8,6 +8,7 @@ harness-kit의 변경 이력. 최신이 위. 현재 사용법은 [`README.md`](.
 **버그 수정**
 - agy 리뷰어에 모델을 고정하면 리뷰가 실패하던 문제: agy 모델 ID는 effort를 접미사로 가진다(`…-low`·`-medium`·`-high`·`-xhigh`). 접미사와 다른 `--effort`를 함께 주면 agy가 실행을 거절해 결과 파일이 생기지 않았다(40줄 이하 커밋의 자동 `low`, `--auto`의 `low`·`high`, `DISPATCH_THINKING`). 이제 접미사가 있으면 `--effort` 대신 같은 계열의 `low`·`medium`·`high` 변형으로 바꾼다. 변형이 없을 수 있는 `xhigh`·`max`는 고정 모델 그대로 두고 thinking을 무시한다(리뷰 로그에 남는다). `default` 모델은 이전과 같다.
 - 키트 저장소에서 `scripts/check.sh` 뒤 `tests/smoke-kit.sh`의 "개인·사내 흔적" 검사가 실패하던 문제: gitignore된 실행 산출물(`.harness/test.log`)의 절대 경로를 잡았다. 이제 git 저장소에서는 추적 파일과 커밋될 수 있는 미추적 파일만 본다.
+- `dispatch.sh task LESSON`이 리뷰 원문을 읽지 못해 교정 승격이 빈 결과로 끝나던 문제: task 에이전트는 커밋을 체크아웃한 worktree에서 도는데 `.harness/reviews/`는 gitignore 대상이라 worktree에 `reviews/done/`이 없었다. 메인 저장소 경로를 읽으려 하면 헤드리스 권한에서 거부됐다. 이제 `task`는 worktree를 만든 직후 `reviews/done/`을 복사한다(무시 대상이라 worktree 변경으로 잡히지 않는다). `review`·`audit`는 이전과 같다.
 
 **문서 수정**
 - 검증 스킬 경로 통일: `AGENTS.md` 0절 예시를 `.agents/skills/verify-<app>/` → `.claude/skills/verify-<app>/`로 바꿔 `guides/skills.md`(메인이 Claude일 때의 권장 위치)와 맞췄다. 메인이 codex·agy면 `.agents/skills/verify-<app>/`를 쓴다고 가이드에 적었다.

@@ -446,6 +446,10 @@ EOF
   rm -f "$argv"
   (cd "$p" && PATH="$P2" HK_ARGV="$argv" ROLE_TASK="codex/my-model:low" scripts/dispatch.sh task T2 "요약" >/dev/null 2>&1)
   wait_file "$argv"; has "cli: 지정 모델 → -m my-model" "$(tr '\n' ' ' <"$argv" 2>/dev/null)" " -m my-model "
+  # task(LESSON 등)는 worktree에서 완료 리뷰를 읽는다. reviews/는 gitignore라 복사해 줘야 보인다
+  local wt; wt=$(awk -F'\t' '$1=="T2"{print $3}' "$p/.harness/reviews/.pending" 2>/dev/null)
+  check "task: worktree에 완료 리뷰 복사" test -f "$wt/.harness/reviews/done/T1.md"
+  eq "task: 복사한 리뷰는 worktree 변경으로 안 잡힘" "$(git -C "$wt" status --porcelain 2>&1)" ""
   rm -f "$argv"
   (cd "$p" && PATH="$P2" HK_ARGV="$argv" ROLE_TASK="claude/default:high" scripts/dispatch.sh task T3 "요약" >/dev/null 2>&1)
   wait_file "$argv"; lacks_line "cli: claude/default → --model 생략" "$argv" "--model"

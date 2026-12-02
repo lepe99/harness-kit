@@ -252,6 +252,11 @@ WT="${TMPDIR:-/tmp}/harness-wt/$(repo_name)/$ID"
 if [[ -d $WT ]]; then git worktree remove --force "$WT" 2>/dev/null || { rm -rf "$WT"; git worktree prune; }; fi
 mkdir -p "$(dirname "$WT")" "$REVIEWS/done"
 git worktree add --detach -q "$WT" "$SHA"
+# 완료 리뷰는 gitignore 대상이라 worktree에 없다. task(LESSON 등)가 읽을 수 있게 복사한다(무시 대상이라 변경으로 잡히지 않는다)
+if [[ $MODE == task ]]; then
+  mkdir -p "$WT/.harness/reviews" && cp -R "$REVIEWS/done" "$WT/.harness/reviews/" \
+    || { git worktree remove --force "$WT"; die_guide "완료 리뷰를 worktree로 복사하지 못함"; }
+fi
 
 AGENT=$(orch_run "$ID $MODE ($PROVIDER_MODEL)" "$PROVIDER_MODEL" "$AGENT_MODE" "$THINK" "$WT" "harness=$ID" "$PROMPT" "$OUT") \
   || { git worktree remove --force "$WT"; die_guide "$ORCH_NAME 실행 실패"; }
