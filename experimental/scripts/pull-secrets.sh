@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # AWS SSM Parameter Store에서 시크릿을 내려받아 저장소 밖 시크릿 파일에 쓴다(장기·팀 프로젝트용). 값을 출력하지 않는다.
-#   scripts/pull-secrets.sh [SSM 경로] [--home]     기본 경로: $SSM_PATH 또는 /dev/<repo>/
+#   scripts/pull-secrets.sh [SSM 경로]     기본 경로: $SSM_PATH 또는 /dev/<repo>/ → ~/.config/harness/secrets/<repo>.env (--home은 예전 옵션, 무시)
 # 파라미터 이름의 마지막 부분이 키가 된다(/dev/app/API_KEY → API_KEY). SecureString은 복호화해서 받는다.
 # 기존 파일에만 있는 키는 유지하고, SSM에 있는 키는 SSM 값으로 바꾼다. 임시 파일에 쓴 뒤 mv(부분 작성 없음).
 # 필요: aws CLI + 인증(aws sso login / 프로파일 등. AWS_PROFILE·AWS_REGION을 그대로 따른다).
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
-HOME_OPT=""; P=""
-for a in "$@"; do case $a in --home) HOME_OPT=--home ;; -*) sed -n '2,5p' "$0" >&2; exit 2 ;; *) P=$a ;; esac; done
+P=""
+for a in "$@"; do case $a in --home) ;; -*) sed -n '2,5p' "$0" >&2; exit 2 ;; *) P=$a ;; esac; done
 P=${P:-${SSM_PATH:-/dev/$(repo_name)/}}
 [[ $P == /* ]] || die "SSM 경로는 /로 시작: $P"
 [[ $P == */ ]] || P="$P/"
@@ -16,7 +16,7 @@ P=${P:-${SSM_PATH:-/dev/$(repo_name)/}}
 command -v aws >/dev/null || die "aws CLI 없음 → 설치 후 인증하거나, 수동으로 scripts/init-secrets.sh 를 쓴다"
 aws sts get-caller-identity >/dev/null 2>&1 || die "AWS 인증 실패 → aws sso login (또는 AWS_PROFILE 확인) 후 다시"
 
-F=$(secret_target "$HOME_OPT")
+F=$(secret_target)
 case $F in "$ROOT"/*) die "시크릿 파일이 저장소 안($F)을 가리킴 — 저장소 밖 경로를 쓴다" ;; esac
 D=$(dirname "$F"); mkdir -p "$D"; chmod 700 "$D"
 

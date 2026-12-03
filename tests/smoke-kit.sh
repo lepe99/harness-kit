@@ -74,6 +74,12 @@ t_meta() {
   # 코어 scripts/에는 옮긴·뺀 파일이 없다 (v4.5.0 빼기)
   out=""; for f in decide.sh gate-commit.sh gate-questions.json metrics.sh pull-secrets.sh probe.sh smoke.sh stack-run.sh orch.d/paseo.sh; do [[ -e $KIT/scripts/$f ]] && out="$out $f"; done
   eq "코어 scripts/에 experimental·팩·제거 파일 없음" "$out" ""
+  # 문서가 없어진 옵션·스크립트를 안내하지 않고, 옛 시크릿 위치(../.secrets)는 새 위치·"옛" 안내와 같은 줄에서만 말한다 (v4.5.0 교차 리뷰 승격)
+  local docs; docs=$(find "$KIT" -path "$KIT/.git" -prune -o -path "$KIT/.harness/reviews" -prune -o -name '*.md' -type f ! -name CHANGELOG.md -print)
+  out=$(printf '%s\n' "$docs" | while IFS= read -r f; do grep -nE 'configure\.sh --(decider|mode)|probe\.sh' "$f" | sed "s|^|${f#"$KIT"/}:|"; done)
+  eq "문서: 없어진 --decider·--mode·probe.sh 안내 없음" "$out" ""
+  out=$(printf '%s\n' "$docs" | while IFS= read -r f; do grep -n '\.\./\.secrets' "$f" | grep -vE 'harness/secrets|옛' | sed "s|^|${f#"$KIT"/}:|"; done)
+  eq "문서: ../.secrets는 옛 위치 안내로만" "$out" ""
   check_not "서브에이전트 정의 없음(.claude/agents/)" test -e "$KIT/.claude/agents/runner.md"
 }
 

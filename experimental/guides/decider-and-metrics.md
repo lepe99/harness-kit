@@ -22,16 +22,14 @@
 ### 1-2. TypeSafe Jev 연동 (`jev`)
 "판단은 Jev, 결정은 코드" — `scripts/gate-questions.json`의 관찰 질문 6개(실행 동작·인증/권한·공유 상태·외부 계약·예외 처리·입력 검증)만 묻고, `gate-commit.sh` 진리표가 강도를 정합니다. 테스트·CI 파일은 발췌에서 빼고, 테스트·CI만 바뀌었거나 발췌가 비면 묻지 않습니다.
 
+먼저 [experimental/README.md](../README.md)대로 `experimental/scripts/`를 프로젝트 `scripts/`로 복사한 뒤, `.harness/models.local.env`에 직접 적습니다(`configure.sh`는 v4.5.0부터 `--decider`·`--mode`를 받지 않습니다).
 ```bash
-scripts/configure.sh --decider jev --mode shadow    # DECIDER_BASE_URL이 비어 있으면 직접 API 주소를 함께 기록
-```
-```bash
-# 결과: .harness/models.local.env
+# .harness/models.local.env
 DECIDER_PROVIDER="jev"
 DECIDER_MODE="shadow"
 DECIDER_BASE_URL="https://api.typesafe.ai/v1/systemone"   # 직접 API (검증됨: 2026-11-30 · jev-1.14.0 · ~0.2초)
 ```
-- 키는 **저장소 밖 시크릿 파일**(`../.secrets/<repo>.env`)에 `DECIDER_API_KEY=<TypeSafe API 키>`로 넣습니다. `.env.example`에는 추가하지 않습니다(선택 비밀이라 없으면 규칙으로 폴백).
+- 키는 **저장소 밖 시크릿 파일**(`~/.config/harness/secrets/<repo>.env`)에 `DECIDER_API_KEY=<TypeSafe API 키>`로 넣습니다. `.env.example`에는 추가하지 않습니다(선택 비밀이라 없으면 규칙으로 폴백).
 - 연결 확인: `scripts/decide.sh --probe`. 모델 고정은 `DECIDER_MODEL`(비우면 jev-latest).
 - Vercel·ngrok·OpenRouter 게이트웨이는 해당 URL을 쓰면 되지만 미검증입니다. `custom`은 범용 엔드포인트용으로, `DECIDER_BASE_URL`을 직접 적습니다.
 - **외부 전송**: 켜면 레닥션된 커밋 diff 발췌·리뷰 판정 발췌가 그 서비스로 전송됩니다. 팀 동의 후 켭니다.
@@ -52,7 +50,7 @@ DECIDER_BASE_URL="https://api.typesafe.ai/v1/systemone"   # 직접 API (검증�
 - 전송 전 모든 문자열에서 시크릿 값(8자 이상)·`DECIDER_API_KEY`·`REDACT_RE` 패턴을 `[REDACTED]`로 치환하고 사후 검사합니다. 실패하면 전송하지 않고 규칙으로 폴백합니다(`redaction_failed`).
 - 폴백 사유: `no_api_key` · `no_base_url` · `timeout` · `rate_limited` · `http_<코드>` · `redaction_failed`. 폴백해도 작업은 규칙대로 계속됩니다(`--fail-closed`면 exit 1).
 - TypeSafe는 고객 요청으로 학습하지 않지만 ZDR은 엔터프라이즈 전용입니다([Legal](https://docs.typesafe.ai/legal.md)). 비용은 입력 `$0.042/Mtok`·출력 무료(2026-11 기준).
-- 끄기: `scripts/configure.sh --decider none`.
+- 끄기: `.harness/models.local.env`에서 `DECIDER_PROVIDER="none"`(또는 그 줄 삭제).
 
 ## 2. 관측 — `scripts/metrics.sh`
 
@@ -80,5 +78,5 @@ scripts/metrics.sh --share
 ## 3. 그 밖의 고급 옵션
 
 - **`paseo` 오케스트레이터**: `scripts/configure.sh --orch paseo`. 에이전트가 결과 파일을 직접 쓰고 권한 대기(`perm`) 상태가 `review-status.sh`에 `!!`로 보입니다. 기본 모드: `claude`·`antigravity`=`auto`, `codex`=`auto-review`. 커스텀 어댑터 작성은 [custom-models-orch.md](../../guides/custom-models-orch.md) Q4.
-- **OS 샌드박스 (Claude Code, macOS)**: `.claude/settings.json`에 `sandbox.enabled: true`, `filesystem.denyRead: ["../.secrets", "./.env"]`, `excludedCommands`에 `scripts/test.sh --live`·`smoke.sh`·`verify.sh`·`probe.sh`·`run-local.sh` 등록(`allowUnsandboxedCommands: false`).
+- **OS 샌드박스 (Claude Code, macOS)**: `.claude/settings.json`에 `sandbox.enabled: true`, `filesystem.denyRead: ["~/.config/harness/secrets", "./.env"]`, `excludedCommands`에 `scripts/test.sh --live`·`smoke.sh`·`verify.sh`·`run-local.sh` 등록(`allowUnsandboxedCommands: false`).
 - **TokenEconomizer**: 같은 저장소에서 5세션 이상 반복하는 장기 프로젝트에서만 `Tool pruning`·`Failure-loop guard` 위주로 사용하세요.
