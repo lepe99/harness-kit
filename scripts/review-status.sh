@@ -2,7 +2,7 @@
 # 외부 에이전트(dispatch.sh) 작업 결과를 요약한다. 메인 세션은 리뷰 원문 대신 이 출력만 읽는다. 결과가 없으면 기다리지 말고 진행한다.
 #   scripts/review-status.sh               도착한 결과(판정 + BLOCKER·MAJOR 줄)와 미도착 작업의 상태
 #   scripts/review-status.sh --done <ID>   처리 끝난 결과를 done/으로 옮기고 정리(에이전트 보관 처리 포함).
-#                                          판정·지적 개수를 .harness/metrics/reviews.jsonl에 남긴다(scripts/metrics.sh가 읽음)
+#                                          판정·지적 개수를 .harness/metrics/reviews.jsonl에 남긴다(experimental metrics.sh가 읽음)
 #   scripts/review-status.sh --drop <ID>   결과 없이 포기(재시도도 실패한 작업). 에이전트 중지·worktree 정리
 # 표시: ==(도착) ..(진행 중) !!(확인 필요: 실패·권한 대기·오래 미도착·형식 불일치)
 set -euo pipefail
@@ -34,7 +34,7 @@ rescue() { # rescue <ID> <worktree>
 #   DECIDER_MODE가 escalate·enforce면 화면에 보이고, shadow(기본)면 .harness/metrics/decisions.jsonl에 기록만 한다
 assist() { # assist <파일> <ID>
   load_models
-  [[ $DECIDER_PROVIDER != none ]] && command -v jq >/dev/null || return 0
+  [[ $DECIDER_PROVIDER != none && -x $ROOT/scripts/decide.sh ]] && command -v jq >/dev/null || return 0   # experimental
   local r
   r=$(jq -n --arg text "$(grep -vE '^[[:space:]]*$' "$1" | tail -60 | cut -c1-300)" '{
       state: {kind: "review_verdict_normalize", review_excerpt: $text},

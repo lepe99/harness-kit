@@ -2,7 +2,7 @@
 # 범용 런타임 검증 (웹이 아닌 프로젝트 포함): 0토큰 래퍼. 메인 세션이 직접 부른다.
 #   scripts/verify.sh [인자...]
 #   - harness.conf의 VERIFY_CMD가 있으면 그 명령을 실행하고 증거를 남긴다(인자는 VERIFY_CMD 뒤에 그대로 붙인다)
-#   - VERIFY_CMD가 비어 있고 START_CMD가 있으면 scripts/smoke.sh 로 넘긴다(웹 서버 스모크, 인자도 그대로)
+#   - VERIFY_CMD가 비어 있고 START_CMD가 있으면 scripts/smoke.sh 로 넘긴다(웹 서버 스모크, 인자도 그대로. packs/app)
 #   - 둘 다 비어 있으면 안내 후 exit 2 (검증 미설정 — 이 단계는 생략한다)
 # 결과: .harness/verify/<시각>-<PID>/ — run.log(명령 출력 전체) + summary.md + ${VERIFY_OUT}에 쓴 증거 파일.
 #       .harness/verify/latest 는 직전 실행을 가리킨다. 실패·중단으로 끝나도 summary.md와 latest는 갱신된다.
@@ -15,7 +15,10 @@ unset VERIFY_CMD START_CMD BUILD_CMD   # 환경변수 덮어쓰기 차단 (lib.s
 source "$(dirname "$0")/lib.sh"
 
 if [[ -z ${VERIFY_CMD:-} ]]; then
-  [[ -n ${START_CMD:-} ]] && exec "$ROOT/scripts/smoke.sh" "$@"
+  if [[ -n ${START_CMD:-} ]]; then
+    [[ -x $ROOT/scripts/smoke.sh ]] && exec "$ROOT/scripts/smoke.sh" "$@"
+    echo "START_CMD가 있지만 scripts/smoke.sh가 없음 → 키트 install.sh . --pack app (또는 VERIFY_CMD 지정)" >&2; exit 2
+  fi
   echo "검증 미설정: harness.conf의 VERIFY_CMD(CLI·라이브러리·인프라·데이터)나 START_CMD(웹 서버)가 비어 있음 — 런타임 검증 단계는 생략한다" >&2
   exit 2
 fi

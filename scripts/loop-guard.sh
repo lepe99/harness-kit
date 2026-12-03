@@ -53,6 +53,6 @@ if [[ $prev == "$sig" ]]; then n=$((n + 1)); else n=1; fi
 mkdir -p "$DIR" 2>/dev/null && printf '%s %s\n' "$sig" "$n" >"$STATE.tmp.$$" 2>/dev/null && mv -f "$STATE.tmp.$$" "$STATE" 2>/dev/null \
   || rm -f "$STATE.tmp.$$" 2>/dev/null
 if (( n >= TH )); then
-  echo "[loop-guard] ⚠ 동일 원인 실패 ${n}회 연속(${STAGE}) — 같은 방향 재시도를 멈추고 원인 재분석 또는 researcher 조사를 권장"
+  echo "[loop-guard] ⚠ 동일 원인 실패 ${n}회 연속(${STAGE}) — 같은 방향 재시도를 멈추고 원인을 다시 분석한다"
 fi
 exit 0

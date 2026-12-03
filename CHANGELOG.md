@@ -3,14 +3,36 @@
 harness-kit의 변경 이력. 최신이 위. 현재 사용법은 [`README.md`](./README.md)에 있다.
 이 파일은 키트 안내문이라 프로젝트에 복사하지 않는다(`install.sh`의 제외 목록).
 
-## 미릴리스
+## v4.5.0 — 2026-12-03 · 빼기 정리 · 시크릿 기본 위치 변경 · experimental 분리
+실사용·벤치 기록으로 각 구성 요소가 실제로 쓰였는지 감사하고, 쓰이지 않은 것은 코어에서 빼냈다. 상시 로드 문서는 111줄 / 10,779B → **91줄 / 8,885B**, 코어 `scripts/`(+`install.sh`)는 약 3,700줄 → 약 2,500줄.
 
-**버그 수정**
+**보안 (업데이트 필요)**
+- **기본 시크릿 위치를 `../.secrets/<repo>.env` → `~/.config/harness/secrets/<repo>.env`로 바꿨다.** Claude Code(2.1.332 실측)는 `deny`의 `../` 상대 경로를 적용하지 않아, 키트의 `Read(../.secrets/**)`·`Edit(../.secrets/**)`가 옛 기본 위치를 전혀 막지 못했다(`Read` 도구·`cat`·`python3` 모두 읽힘). `~/`·절대 경로(`//`) 표기는 막힌다.
+  - 옛 위치 파일은 읽기 대체 경로로 계속 쓰인다(값을 잃지 않음). `env-check.sh`·`doctor.sh`가 경고와 함께 옮기는 `mv` 명령을 보여 주고, `init-secrets.sh`는 옛 파일만 있으면 빈 새 파일을 만들지 않고 같은 안내로 멈춘다.
+  - **업데이트**: `mkdir -p ~/.config/harness/secrets && chmod 700 ~/.config/harness/secrets && mv ../.secrets/<repo>.env ~/.config/harness/secrets/`. `.claude/settings.json`의 `../.secrets` 항목은 효과가 없으므로 지워도 된다.
+  - `.env` 차단 범위를 README에 실측대로 적었다: `Read`·`cat`·`grep`·`cp`는 막히고, `python3 -c open(...)`·`source`·`< .env` 같은 간접 읽기는 막히지 않는다.
+- `env-check.sh`: 시크릿 파일이 `deny` 범위(`~/.config/harness/secrets/`) 밖에 있으면 경고한다. `doctor.sh`·`install.sh`: `.gitignore`가 `.claude/settings.json`을 제외하면 경고한다(차단 규칙이 팀·리뷰어와 공유되지 않음).
+
+**빼기 — 코어에서 옮기거나 뺀 것**
+- `experimental/`로 이동(설치·`--update`가 복사하지 않음, [`experimental/README.md`](./experimental/README.md)대로 직접 켬): Jev 의사결정 레이어(`decide.sh`·`gate-questions.json`), 리뷰 자동 라우팅(`gate-commit.sh`, `dispatch.sh --auto`·`AUTO_ROUTE`), 계측 집계(`metrics.sh`), 팀 시크릿 배포(`pull-secrets.sh`), paseo 어댑터, 커스텀 어댑터 예시, `guides/decider-and-metrics.md`. `configure.sh`의 `--decider`·`--mode`와 paseo 질문은 없어졌다. 계측 원자료(`.harness/metrics/*.jsonl`)는 계속 남는다.
+- 팩으로 이동: `smoke.sh`·`smoke.d/` → `packs/app`(설치 때 `START_CMD`를 감지하면 자동 설치, `ui` 팩이 함께 설치), `stack-run.sh` → `packs/monorepo`(`--write-stacks`면 자동 설치). `--update`는 설치된 두 팩의 스크립트도 갱신한다.
+- 제거: `probe.sh`, 서브에이전트 정의 `.claude/agents/{runner,researcher}.md`(`--update`가 `.harness/.bak/`으로 옮김).
+- `AGENTS.md`: 3절(빈 실측표) 한 줄로, 7절 "유지할 문서는 코드와 함께 갱신" 삭제(요청 없는 문서 갱신을 유도했다), 자리 표시 줄 정리. `HARNESS.md`: 서브에이전트·모델 티어·`/usage`·`--auto` 문장 삭제, NEXT.md 갱신은 여러 태스크를 이어 갈 때만. `NEXT.md` 템플릿: 쓰이지 않은 SCEN·SPEC·DOCS·타임박스·사용량 절 삭제.
+
+**고친 것**
+- `test.sh`(→ `check.sh`): JUnit XML이 없어도 러너 요약 줄(cargo·pytest·unittest·jest·vitest)에서 통과 수를 한 줄 요약에 붙인다(로그를 다시 여는 턴을 줄인다).
+- 리뷰 템플릿: 과제 명세 밖 제안(추가 방어·설계 변경)은 MINOR, 명세와 충돌하는 제안은 적지 않는다. "함께 바뀌어야 할 파일"에서 문서를 뺐다.
+- Rust 자동 감지 `LINT_CMD`에서 `-D warnings`를 뺐다(저장소 CI보다 엄격해 설치 직후 첫 검사가 실패할 수 있었다).
+- `HARNESS.md`: 여러 커밋이 될 기능 작업은 브랜치에서, 티켓 구현은 `/tdd` 스킬이 있으면 그것으로(삭제한 줄 안에서 추가).
+- `doctor.sh`: 상시 로드 표시에 프로젝트 기준(`AGENTS.md` 150줄)과 키트 템플릿 상한(125줄 / 12,000B)을 구분해 적는다. `install.sh`: 기존 `.env.example`에 비밀로 보이는 키가 값과 함께 있을 때만 "빈 값으로 적는다" 안내를 낸다.
+- 테스트를 코어(`tests/smoke-kit.sh`)·팩(`packs/tests/`)·experimental(`experimental/tests/`)로 나눴다. 공통 틀은 `tests/lib.sh`, 한 번에 돌리기는 `tests/all.sh`. CI도 세 묶음을 돈다.
+
+**버그 수정 (v4.4.2 이후)**
 - agy 리뷰어에 모델을 고정하면 리뷰가 실패하던 문제: agy 모델 ID는 effort를 접미사로 가진다(`…-low`·`-medium`·`-high`·`-xhigh`). 접미사와 다른 `--effort`를 함께 주면 agy가 실행을 거절해 결과 파일이 생기지 않았다(40줄 이하 커밋의 자동 `low`, `--auto`의 `low`·`high`, `DISPATCH_THINKING`). 이제 접미사가 있으면 `--effort` 대신 같은 계열의 `low`·`medium`·`high` 변형으로 바꾼다. 변형이 없을 수 있는 `xhigh`·`max`는 고정 모델 그대로 두고 thinking을 무시한다(리뷰 로그에 남는다). `default` 모델은 이전과 같다.
 - 키트 저장소에서 `scripts/check.sh` 뒤 `tests/smoke-kit.sh`의 "개인·사내 흔적" 검사가 실패하던 문제: gitignore된 실행 산출물(`.harness/test.log`)의 절대 경로를 잡았다. 이제 git 저장소에서는 추적 파일과 커밋될 수 있는 미추적 파일만 본다.
 - `dispatch.sh task LESSON`이 리뷰 원문을 읽지 못해 교정 승격이 빈 결과로 끝나던 문제: task 에이전트는 커밋을 체크아웃한 worktree에서 도는데 `.harness/reviews/`는 gitignore 대상이라 worktree에 `reviews/done/`이 없었다. 메인 저장소 경로를 읽으려 하면 헤드리스 권한에서 거부됐다. 이제 `task`는 worktree를 만든 직후 `reviews/done/`을 복사한다(무시 대상이라 worktree 변경으로 잡히지 않는다). `review`·`audit`는 이전과 같다.
 
-**문서 수정**
+**문서 수정 (v4.4.2 이후)**
 - 검증 스킬 경로 통일: `AGENTS.md` 0절 예시를 `.agents/skills/verify-<app>/` → `.claude/skills/verify-<app>/`로 바꿔 `guides/skills.md`(메인이 Claude일 때의 권장 위치)와 맞췄다. 메인이 codex·agy면 `.agents/skills/verify-<app>/`를 쓴다고 가이드에 적었다.
 
 ## v4.4.2 — 2026-12-01 · 설정 도우미 · 문제 해결 가이드 · 버전 표시 · 백업 통합 · README 개편

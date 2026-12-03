@@ -4,13 +4,13 @@
 #   scripts/configure.sh                대화형: 설치된 CLI를 감지해 번호로 고른다(Enter = 추천값)
 #   scripts/configure.sh --show         실효 설정과 출처(models.env · models.local.env · 환경변수 · 기본값), 실제 교차 리뷰 슬롯
 #   scripts/configure.sh [--main <claude|codex|antigravity>] [--review <슬롯>] [--audit <슬롯>] [--task <슬롯>] [--fast <슬롯>]
-#                        [--orch <cli|paseo|...>] [--decider <none|jev|custom>] [--mode <shadow|escalate|enforce>] [--dry-run]
+#                        [--orch <cli|...>] [--dry-run]   (paseo·의사결정 레이어는 키트 experimental/README.md)
 #   scripts/configure.sh --reset [--dry-run]   models.local.env를 .harness/.bak/<시각>/에 백업하고 지운다(팀 기본값으로 돌아간다)
 # 슬롯: <provider>/<model>[:<thinking>]  예) claude/default:medium · codex/default:high · antigravity/default:medium (agy/… 허용)
 # 저장 뒤 scripts/doctor.sh --cli로 바로 확인한다. 내부용: --root <dir>(대상 프로젝트 지정, install.sh) · --no-doctor(확인 생략)
 set -uo pipefail
 
-KEYS="MAIN_VENDOR ROLE_REVIEW ROLE_REVIEW_FALLBACK ROLE_AUDIT ROLE_TASK ROLE_FAST ORCH_BACKEND DECIDER_PROVIDER DECIDER_MODE DECIDER_BASE_URL"
+KEYS="MAIN_VENDOR ROLE_REVIEW ROLE_REVIEW_FALLBACK ROLE_AUDIT ROLE_TASK ROLE_FAST ORCH_BACKEND"
 # 환경변수는 load_models에서 파일보다 우선한다 → lib.sh를 읽기 전에 무엇이 환경에서 왔는지 적어 둔다
 ENV_SET=" "
 for k in $KEYS; do [[ -n ${!k+x} ]] && ENV_SET="$ENV_SET$k "; done
@@ -32,13 +32,13 @@ while (( $# )); do
     --dry-run) DRY=1 ;;
     --no-doctor) DOCTOR=0 ;;
     --root) need_val "$1" $# "${2:-}"; ROOT_ARG=$2; shift ;;
-    --main|--review|--audit|--task|--fast|--orch|--decider|--mode)
+    --decider|--mode) usage_err "$1는 experimental 기능이다 — models.local.env에 직접 적는다(키트 experimental/README.md)" ;;
+    --main|--review|--audit|--task|--fast|--orch)
       need_val "$1" $# "${2:-}"
       case $1 in
         --main) add_change MAIN_VENDOR "$2" ;;     --review) add_change ROLE_REVIEW "$2" ;;
         --audit) add_change ROLE_AUDIT "$2" ;;     --task) add_change ROLE_TASK "$2" ;;
         --fast) add_change ROLE_FAST "$2" ;;       --orch) add_change ORCH_BACKEND "$2"; ORCH_GIVEN=1 ;;
-        --decider) add_change DECIDER_PROVIDER "$2" ;; --mode) add_change DECIDER_MODE "$2" ;;
       esac
       N_SET=$((N_SET + 1)); shift ;;
     -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
@@ -62,7 +62,7 @@ if [[ ! -f $TEAM && -f $SELF_ROOT/.harness/models.env ]]; then TEAM="$SELF_ROOT/
 
 # ── 실효 값: 환경변수 > models.local.env > models.env > 기본값 (load_models와 같은 순서) ──
 has_key() { [[ -f $2 ]] && _keys_in "$2" | grep -qxF "$1"; }
-default_of() { case $1 in MAIN_VENDOR) echo claude ;; ORCH_BACKEND) echo cli ;; DECIDER_PROVIDER) echo none ;; DECIDER_MODE) echo shadow ;; esac; }
+default_of() { case $1 in MAIN_VENDOR) echo claude ;; ORCH_BACKEND) echo cli ;; esac; }
 src_of() { # src_of <키>: 값의 출처
   if [[ $ENV_SET == *" $1 "* ]]; then echo 환경변수
   elif has_key "$1" "$LOCAL"; then echo models.local.env
@@ -115,8 +115,6 @@ norm_value() { # norm_value <키> <값>: 정규화한 값 출력, 잘못되면 e
       [[ $v =~ $ORCH_RE ]] || val_err "--orch 이름은 영문 소문자·숫자·_- 만: $v"
       [[ -f $ROOT/scripts/orch.d/$v.sh || -f $SELF_ROOT/scripts/orch.d/$v.sh ]] || val_err "오케스트레이터 어댑터 없음: scripts/orch.d/$v.sh"
       ;;
-    DECIDER_PROVIDER) case $v in none|jev|custom) ;; *) val_err "--decider는 none | jev | custom: $v" ;; esac ;;
-    DECIDER_MODE) case $v in shadow|escalate|enforce) ;; *) val_err "--mode는 shadow | escalate | enforce: $v" ;; esac ;;
   esac
   printf '%s' "$v"
 }
@@ -185,26 +183,11 @@ warn_slots() {
   done
   return 0
 }
-decider_notes() {
-  local p url
-  p=$(eff_of DECIDER_PROVIDER); url=$(eff_of DECIDER_BASE_URL)
-  case $p in
-    jev)
-      if [[ -z $url ]]; then add_change DECIDER_BASE_URL "https://api.typesafe.ai/v1/systemone"; fi ;;
-    custom)
-      [[ -n $url ]] || NOTE_AFTER="${NOTE_AFTER}안내: custom 프로바이더는 .harness/models.local.env에 DECIDER_BASE_URL을 직접 지정한다$NL" ;;
-  esac
-  if [[ $p != none && -z $(env_get DECIDER_API_KEY) ]]; then
-    NOTE_AFTER="${NOTE_AFTER}안내: 키는 저장소 밖 시크릿 파일 $(secret_file) 에 DECIDER_API_KEY= 로 넣는다(.env.example에는 추가하지 않는다). 키가 없으면 규칙으로 폴백한다$NL"
-  fi
-  return 0
-}
-
 # ── --show ────────────────────────────────────────────────────────
 do_show() {
   local k main rv fb eff
   echo "실효 설정 (우선순위: 환경변수 > .harness/models.local.env > .harness/models.env > 기본값)"
-  for k in MAIN_VENDOR ROLE_REVIEW ROLE_REVIEW_FALLBACK ROLE_AUDIT ROLE_TASK ROLE_FAST ORCH_BACKEND DECIDER_PROVIDER DECIDER_MODE; do
+  for k in MAIN_VENDOR ROLE_REVIEW ROLE_REVIEW_FALLBACK ROLE_AUDIT ROLE_TASK ROLE_FAST ORCH_BACKEND; do
     printf '  %-21s %-28s (%s)\n' "$k" "$(cur_of "$k")" "$(src_of "$k")"
   done
   main=$(cur_of MAIN_VENDOR); rv=$(cur_of ROLE_REVIEW); fb=$(cur_of ROLE_REVIEW_FALLBACK)
@@ -217,7 +200,7 @@ do_show() {
     echo "  → 실제 교차 리뷰 슬롯: $eff ($(slot_vendor "$eff"), 메인 ${main})"
   fi
   [[ -n $eff && $(slot_vendor "$eff") == "$main" ]] && echo "  경고: 리뷰어가 메인과 같은 벤더 — 교차 검증이 아님"
-  echo "  설치된 CLI: $(installed_clis)$(command -v paseo >/dev/null && echo ' · paseo 있음')"
+  echo "  설치된 CLI: $(installed_clis)"
   return 0
 }
 
@@ -239,7 +222,6 @@ NOTE_AFTER=""
 do_apply() {
   local tmp
   normalize_changes
-  decider_notes
   warn_slots
   tmp=$(mktemp "${TMPDIR:-/tmp}/harness-models.XXXXXX") || die "임시 파일 생성 실패"
   if [[ -f $LOCAL ]]; then cat "$LOCAL" >"$tmp"; else printf '%s\n' "$HEADER" >"$tmp"; fi
@@ -265,11 +247,11 @@ ask() { # ask <질문> → ANS (입력이 끝나면 빈 값)
   ANS=$(printf '%s' "$ANS" | tr -d '[:space:]')
 }
 interactive() {
-  local inst main rv fb audit orch dec mode rec c v prov changed=0
+  local inst main rv fb audit rec c v prov
   inst=$(installed_clis)
-  echo "설치된 CLI: ${inst:-없음}$(command -v paseo >/dev/null && echo ' · paseo 있음')"
+  echo "설치된 CLI: ${inst:-없음}"
   main=$(cur_of MAIN_VENDOR); rv=$(cur_of ROLE_REVIEW); fb=$(cur_of ROLE_REVIEW_FALLBACK)
-  echo "현재: 메인 $main · 리뷰 $(review_effective "$main" "$rv" "$fb") · 오케스트레이터 $(cur_of ORCH_BACKEND) · 의사결정 $(cur_of DECIDER_PROVIDER)"
+  echo "현재: 메인 $main · 리뷰 $(review_effective "$main" "$rv" "$fb") · 오케스트레이터 $(cur_of ORCH_BACKEND)"
   echo "(Enter = 괄호 안 기본값)"
 
   ask "1) 메인 에이전트 벤더 — 1) claude 2) codex 3) antigravity(agy) [$main]:"
@@ -296,25 +278,6 @@ interactive() {
   if [[ ${audit%%/*} != "$prov" ]]; then
     ask "   ROLE_AUDIT·ROLE_TASK·ROLE_FAST도 $prov 로 맞출까요? [Y/n]:"
     case $ANS in n|N|no|NO) ;; *) add_change ROLE_AUDIT "$prov/default:high"; add_change ROLE_TASK "$prov/default:medium"; add_change ROLE_FAST "$prov/default:low" ;; esac
-  fi
-
-  orch=$(cur_of ORCH_BACKEND)
-  if command -v paseo >/dev/null; then
-    ask "3) 오케스트레이터 — 1) cli 2) paseo [$orch]:"
-    case $ANS in 1|cli) v=cli ;; 2|paseo) v=paseo ;; "") v=$orch ;; *) val_err "1~2 중에서 고른다: $ANS" ;; esac
-    [[ $v != "$orch" ]] && { add_change ORCH_BACKEND "$v"; ORCH_GIVEN=1; }
-  else
-    echo "3) 오케스트레이터: $orch (paseo가 없어 cli 그대로)"
-  fi
-
-  dec=$(cur_of DECIDER_PROVIDER); mode=$(cur_of DECIDER_MODE)
-  ask "4) 의사결정 레이어(Jev, 외부 전송 — 팀 동의 후) — 1) none 2) jev [$dec]:"
-  case $ANS in 1|none) v=none ;; 2|jev) v=jev ;; "") v=$dec ;; *) val_err "1~2 중에서 고른다: $ANS" ;; esac
-  [[ $v != "$dec" ]] && add_change DECIDER_PROVIDER "$v"
-  if [[ $v == jev ]]; then
-    ask "   모드 — 1) shadow(기록만) 2) escalate(리뷰 강도 상향만) [$mode]:"
-    case $ANS in 1|shadow) v=shadow ;; 2|escalate) v=escalate ;; "") v=$mode ;; *) val_err "1~2 중에서 고른다: $ANS" ;; esac
-    [[ $v != "$mode" ]] && add_change DECIDER_MODE "$v"
   fi
 
   [[ -n $CHANGES ]] || { echo; echo "바꿀 것 없음 — 지금 설정을 그대로 쓴다"; run_doctor; return 0; }

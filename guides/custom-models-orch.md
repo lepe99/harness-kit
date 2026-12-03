@@ -22,7 +22,7 @@
 | `MAIN_VENDOR` | 메인 세션 벤더(교차 검증 기준) |
 | `ROLE_REVIEW` / `ROLE_REVIEW_FALLBACK` | 커밋 리뷰 / 리뷰어가 메인과 같은 벤더일 때 대신 쓸 슬롯 |
 | `ROLE_AUDIT` · `ROLE_TASK` · `ROLE_FAST` | 전체 감사 / 보조 작업 / `task --fast` |
-| `ORCH_BACKEND` | 외부 에이전트 실행기(`cli` 기본 · `paseo`) |
+| `ORCH_BACKEND` | 외부 에이전트 실행기(`cli` 기본. 다른 어댑터는 `experimental/`) |
 
 ## 2. 조합별 프리셋 6종
 
@@ -66,15 +66,6 @@ ROLE_REVIEW="claude/<모델 ID>:high"
 ```
 모델 ID는 구독 플랜·CLI 버전에 따라 바뀝니다. 고정이 꼭 필요할 때만 쓰고, 평소에는 `default`를 권합니다.
 
-**⑥ paseo 오케스트레이터로 전환**
-```bash
-scripts/configure.sh --orch paseo
-```
-```bash
-ORCH_BACKEND="paseo"
-```
-되돌리기는 `--orch cli`. paseo가 설치돼 있어야 합니다(`doctor.sh --cli`가 버전과 함께 확인).
-
 ## 3. 자주 묻는 커스텀 FAQ
 
 **Q1. 구독(벤더 CLI)이 하나뿐이면?**
@@ -86,19 +77,7 @@ ORCH_BACKEND="paseo"
 교차 검증 기준은 CLI가 아니라 **모델의 회사**입니다(`lib.sh`의 `slot_vendor`). `antigravity/<model>`에서 모델 이름에 `claude`가 있으면 claude, `gpt`·`codex`가 있으면 codex, 그 밖은 antigravity로 봅니다.
 예) 메인 claude + `ROLE_REVIEW="antigravity/<claude 계열 모델>"` → 같은 벤더로 판정 → `ROLE_REVIEW_FALLBACK`으로 전환됩니다. `configure.sh --show`가 실제로 쓰일 슬롯을 보여 줍니다.
 
-**Q3. `cli`와 `paseo` 중 무엇을?**
-| | `cli` (기본) | `paseo` |
-|---|---|---|
-| 설치 | 없음(벤더 CLI만) | paseo 필요 |
-| 실행 | 벤더 CLI를 읽기 전용 백그라운드 프로세스로 | paseo 에이전트로 |
-| 결과 파일 | 실행기가 최종 응답을 저장(판정 줄 있을 때만) | 에이전트가 직접 씀 |
-| 권한 대기 표시 | 없음 | `!!` 권한 승인 대기(`perm`) |
-| 기본 모드 | claude `dontAsk` · codex `read-only` · agy `plan` | claude·antigravity `auto` · codex `auto-review` |
-| 사용량 기록 | 턴·도구·`git diff` 호출·토큰(jq 있을 때) | 도구·`git diff` 호출 수(토큰 합계 없음) |
-
-처음에는 `cli`로 두고, 여러 에이전트를 한 화면에서 보고 싶거나 권한 대기를 확인해야 할 때 `paseo`로 바꿉니다.
-
-**Q4. 리뷰 비용·속도 튜닝 변수**
+**Q3. 리뷰 비용·속도 튜닝 변수**
 | 변수 (`models.local.env` 또는 환경변수) | 기본 | 효과 |
 |---|---|---|
 | `DISPATCH_INLINE_BYTES` | 32768 (≈8~10K 토큰) | diff 인라인 첨부 예산. 넘으면 핵심 파일만 골라 첨부(5절) |
@@ -108,10 +87,10 @@ ORCH_BACKEND="paseo"
 | `MODE_<provider>` | 어댑터 기본 | 권한 모드 지정(전체 권한·bypass는 어댑터가 다시 거부) |
 | `STALE_MIN` | 30 | `review-status.sh`가 미도착을 `!!`로 표시하는 분 |
 
-효과 확인은 `scripts/metrics.sh` 6절(슬롯·첨부 방식별 리뷰어 사용량)로 합니다.
+사용량 원자료는 `.harness/metrics/reviewer-usage.jsonl`에 쌓입니다(집계 스크립트는 키트 `experimental/`).
 
-**Q5. 새 오케스트레이터·벤더 CLI를 붙이려면? (4단계)**
-1. 키트의 [`examples/custom-orch.sh`](../examples/custom-orch.sh)를 프로젝트의 `scripts/orch.d/<이름>.sh`로 복사합니다(실행 권한 없이, `_`로 시작하지 않는 이름).
+**Q4. 새 오케스트레이터·벤더 CLI를 붙이려면? (4단계)** — paseo 어댑터는 키트 `experimental/`에 있습니다
+1. 키트의 [`experimental/examples/custom-orch.sh`](../experimental/examples/custom-orch.sh)를 프로젝트의 `scripts/orch.d/<이름>.sh`로 복사합니다(실행 권한 없이, `_`로 시작하지 않는 이름).
 2. TODO 표시된 필수 함수 6개를 구현합니다: `orch_available` · `orch_mode` · `orch_run` · `orch_state` · `orch_stop` · `orch_archive`(선택 `orch_usage`).
 3. `scripts/configure.sh --orch <이름>`.
 4. `DRY_RUN=1 scripts/dispatch.sh review T0 HEAD~1..HEAD`로 프롬프트·모드를 리허설한 뒤, 실제 리뷰 1건으로 `review-status.sh`까지 확인합니다.

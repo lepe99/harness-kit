@@ -58,7 +58,7 @@ cp -R /tmp/cursor-plugins/pstack/skills/{blast-radius,correct,create-verificatio
 | 태스크 분해 | `to-tickets` (맷 포콕) | `.scratch/<기능>/issues/NN-*.md` (티켓당 1파일, 수직 슬라이스) | `.harness/NEXT.md` 진행 순서에 티켓 파일 경로를 한 줄씩 |
 | 구현 | `tdd` (맷 포콕 또는 pstack 중 **하나만**) | 태스크 안 | `scripts/check.sh` → 커밋 → `dispatch.sh review`. `loop-guard`는 2회 실패를 TDD 정상 흐름으로 봅니다 |
 | 위험한 변경 전 | `blast-radius` (pstack) | 커밋 전 1회 영향 점검 | 큰 변경에 권하는 `arena`(여러 모델 병렬) 단계는 건너뜁니다 |
-| 검증 구축 | `create-verification-skill` (pstack) | 기본 `.cursor/skills/verify-<app>/` → **`.claude/skills/verify-<app>/`에 만들라고 지시** (메인이 codex·agy면 `.agents/skills/verify-<app>/`) | 스킬이 만든 일괄 실행 스크립트(Launch→Drive→Evidence→Cleanup)를 `VERIFY_CMD`에 연결하고 증거는 `$VERIFY_OUT`에 쓰게 합니다. 일괄 스크립트가 없으면 `scripts/smoke.d/`로 옮깁니다 |
+| 검증 구축 | `create-verification-skill` (pstack) | 기본 `.cursor/skills/verify-<app>/` → **`.claude/skills/verify-<app>/`에 만들라고 지시** (메인이 codex·agy면 `.agents/skills/verify-<app>/`) | 스킬이 만든 일괄 실행 스크립트(Launch→Drive→Evidence→Cleanup)를 `VERIFY_CMD`에 연결하고 증거는 `$VERIFY_OUT`에 쓰게 합니다. 일괄 스크립트가 없으면 만들어 연결합니다 |
 | 교정 승격 | `correct` (pstack) | 반복 실수 → 구조·타입·린트 | 규칙 표는 `AGENTS.md`가 아닌 `docs/`에 두라고 지시합니다(150줄 원칙). 외부 위임은 `dispatch.sh task LESSON` |
 | PR 직전 | (외부 스킬 없음) | — | `dispatch.sh task NOCOMMENT` 목록 → 메인이 적용 |
 
@@ -100,7 +100,7 @@ cp -R /tmp/cursor-plugins/pstack/skills/{blast-radius,correct,create-verificatio
 ```text
 /create-verification-skill — 스킬은 .cursor/skills가 아니라 .claude/skills/verify-<앱 이름>/에 만들어 줘.
 만든 뒤 Helpers의 일괄 실행 스크립트(Launch→Drive→Evidence→Cleanup)를 harness.conf의 VERIFY_CMD에 연결하고,
-증거 파일은 $VERIFY_OUT 아래에 쓰게 해 줘. 일괄 스크립트가 없으면 시나리오를 scripts/smoke.d/로 옮겨 줘.
+증거 파일은 $VERIFY_OUT 아래에 쓰게 해 줘. 일괄 스크립트가 없으면 만들어서 연결해 줘.
 끝나면 scripts/verify.sh를 실행하고 .harness/verify/latest/summary.md를 요약해 줘.
 ```
 
@@ -134,7 +134,7 @@ scripts/dispatch.sh review PR-<이름> main..HEAD를 띄운 뒤 BLOCKER·MAJOR�
 | 경고 | 해결 |
 |---|---|
 | `하네스와 충돌하는 외부 스킬 — …` | 표시된 경로의 스킬 폴더를 지우거나 다른 곳으로 옮깁니다. 플러그인으로 설치했다면 플러그인을 지우고 2절 방식으로 필요한 스킬만 다시 설치합니다 |
-| `검증 스킬이 있지만 harness.conf의 VERIFY_CMD·START_CMD가 비어 있음` | 5절 ②로 `VERIFY_CMD`에 연결하거나 시나리오를 `scripts/smoke.d/`로 옮깁니다 |
+| `검증 스킬이 있지만 harness.conf의 VERIFY_CMD·START_CMD가 비어 있음` | 5절 ②로 `VERIFY_CMD`에 연결합니다 |
 | `리뷰어(codex·agy)가 읽는 전역 스킬 N개` | 메인이 Claude면 `~/.agents/skills`(·`$CODEX_HOME/skills`)의 스킬을 `~/.claude/skills`로 옮깁니다. 메인이 codex·agy면 리뷰어를 `claude`로 바꿉니다 |
 
 - 감지 범위: `~/.agents/skills`, `~/.claude/skills`, `$CODEX_HOME/skills`(기본 `~/.codex/skills`), `~/.gemini/config/skills`(agy 경로), 프로젝트의 `.agents/`·`.claude/`·`.cursor/skills`, Claude 플러그인 캐시(`~/.claude/plugins/cache`, 캐시 구조가 바뀌면 놓칠 수 있음).

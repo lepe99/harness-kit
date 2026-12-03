@@ -1,6 +1,6 @@
 # 의사결정 레이어 · 관측(metrics) · 고급 옵션
 
-> [README](../README.md)의 "고급 옵션"·"의사결정 레이어" 상세판입니다. 기본 설치에는 전혀 필요 없습니다.
+> **experimental** — 기본 설치에 들어 있지 않습니다. 켜는 법은 [experimental/README.md](../README.md). 이 문서는 그 기능들의 상세판입니다.
 > 이 폴더(`guides/`)는 키트 저장소에만 있고 프로젝트에는 복사되지 않습니다.
 
 ## 1. 의사결정 레이어 — 커밋별 리뷰 강도 자동 결정
@@ -79,6 +79,6 @@ scripts/metrics.sh --share
 
 ## 3. 그 밖의 고급 옵션
 
-- **`paseo` 오케스트레이터**: `scripts/configure.sh --orch paseo`. 에이전트가 결과 파일을 직접 쓰고 권한 대기(`perm`) 상태가 `review-status.sh`에 `!!`로 보입니다. 기본 모드: `claude`·`antigravity`=`auto`, `codex`=`auto-review`. `cli`와의 비교는 [custom-models-orch.md](./custom-models-orch.md) Q3.
+- **`paseo` 오케스트레이터**: `scripts/configure.sh --orch paseo`. 에이전트가 결과 파일을 직접 쓰고 권한 대기(`perm`) 상태가 `review-status.sh`에 `!!`로 보입니다. 기본 모드: `claude`·`antigravity`=`auto`, `codex`=`auto-review`. 커스텀 어댑터 작성은 [custom-models-orch.md](../../guides/custom-models-orch.md) Q4.
 - **OS 샌드박스 (Claude Code, macOS)**: `.claude/settings.json`에 `sandbox.enabled: true`, `filesystem.denyRead: ["../.secrets", "./.env"]`, `excludedCommands`에 `scripts/test.sh --live`·`smoke.sh`·`verify.sh`·`probe.sh`·`run-local.sh` 등록(`allowUnsandboxedCommands: false`).
 - **TokenEconomizer**: 같은 저장소에서 5세션 이상 반복하는 장기 프로젝트에서만 `Tool pruning`·`Failure-loop guard` 위주로 사용하세요.

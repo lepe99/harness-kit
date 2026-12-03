@@ -3,7 +3,7 @@
 #   scripts/doctor.sh          전체 점검
 #   scripts/doctor.sh --cli    교차 리뷰 CLI 점검만(install.sh가 설치 끝에 부른다)
 # 항목: AGENTS.md 빈칸·크기 / harness.conf·stacks.conf 명령 / pre-commit 훅 / 시크릿(scripts/env-check.sh 요약)
-#       / 역할 슬롯의 CLI 설치·버전·교차 벤더 / 의사결정 레이어 설정 / 외부 스킬(충돌·검증 스킬 미연결·리뷰어 스킬 부담, 감지만)
+#       / 역할 슬롯의 CLI 설치·버전·교차 벤더 / (켰을 때만) experimental 의사결정 레이어 / 외부 스킬(충돌·검증 스킬 미연결·리뷰어 스킬 부담, 감지만)
 # WARN·FAIL이 있으면 마지막에 문제 해결 가이드(.harness/TROUBLESHOOTING.md) 경로를 한 줄 덧붙인다.
 # 표시: [OK] [WARN] [FAIL] [INFO]. FAIL(env-check FAIL)이 있으면 exit 1, 그 외 0. jq·외부 CLI 없이 동작한다.
 set -uo pipefail
@@ -42,8 +42,10 @@ check_cli() {
   local installed="" c rv fb eff effv effc slot name missing="" dep=""
   for c in claude codex agy; do command -v "$c" >/dev/null && installed="$installed $c"; done   # agy = Antigravity CLI
   installed=${installed# }
-  if [[ $ORCH_BACKEND == paseo ]]; then
-    if command -v paseo >/dev/null; then ok "오케스트레이터: paseo 설치됨 ($(cli_version paseo))"; else warn "오케스트레이터 paseo가 없음 → 설치하거나 models.local.env에서 ORCH_BACKEND=\"cli\""; fi
+  if [[ $ORCH_BACKEND != cli ]]; then   # paseo 등 experimental 어댑터(experimental/README.md)
+    if [[ ! -f $ROOT/scripts/orch.d/$ORCH_BACKEND.sh ]]; then warn "오케스트레이터 어댑터 scripts/orch.d/$ORCH_BACKEND.sh 없음 → models.local.env에서 ORCH_BACKEND=\"cli\" (paseo는 experimental/README.md)"
+    elif command -v "$ORCH_BACKEND" >/dev/null; then ok "오케스트레이터: $ORCH_BACKEND 설치됨 ($(cli_version "$ORCH_BACKEND"))"
+    else warn "오케스트레이터 $ORCH_BACKEND CLI가 없음 → 설치하거나 models.local.env에서 ORCH_BACKEND=\"cli\""; fi
     return
   fi
   info "설치된 에이전트 CLI: ${installed:-없음} (메인: $MAIN_VENDOR)"
@@ -94,13 +96,13 @@ if [[ -f AGENTS.md ]]; then
   a_lines=$(wc -l <AGENTS.md | tr -d ' ')
   if (( ph > 0 )); then warn "AGENTS.md에 채우지 않은 자리 표시 약 ${ph}개 (<...>) — README \"설치 후 초기 세팅\""
   else ok "AGENTS.md 자리 표시 없음"; fi
-  (( a_lines > 150 )) && warn "AGENTS.md ${a_lines}줄 — 150줄 이내 권장(긴 명세는 docs/로)"
+  (( a_lines > 150 )) && warn "AGENTS.md ${a_lines}줄 — 프로젝트 AGENTS.md는 150줄 이내(긴 명세는 docs/로)"
 else
   fail "AGENTS.md 없음 — install.sh를 다시 실행한다"
 fi
 if [[ -f .harness/HARNESS.md ]]; then
   lb=$(cat AGENTS.md .harness/HARNESS.md 2>/dev/null | wc -lc | awk '{ print $1 "줄 / " $2 "바이트" }')
-  info "상시 로드 문서(AGENTS.md + HARNESS.md): $lb"
+  info "상시 로드 문서(AGENTS.md + HARNESS.md): $lb — 프로젝트 기준은 AGENTS.md 150줄(키트 템플릿 상한 125줄/12,000B와 다른 기준)"
 else
   fail ".harness/HARNESS.md 없음 — install.sh --update"
 fi
@@ -114,9 +116,11 @@ VC=$(_file_get VERIFY_CMD "$ROOT/harness.conf"); SC=$(_file_get START_CMD "$ROOT
 if [[ -n $VC ]]; then set_list="$set_list VERIFY"; elif [[ -n $SC ]]; then set_list="$set_list START(스모크)"; else unset_list="$unset_list VERIFY/START"; fi
 [[ -z $set_list ]] || ok "harness.conf 설정됨:$set_list"
 [[ -z $unset_list ]] || warn "harness.conf 미설정:$unset_list (비워도 check.sh는 통과하지만 해당 검사는 돌지 않는다)"
+[[ -n $SC && -z $VC && ! -x $ROOT/scripts/smoke.sh ]] && warn "START_CMD가 있지만 scripts/smoke.sh가 없음 → install.sh . --pack app (또는 VERIFY_CMD 지정)"
 if [[ -f $HARNESS/stacks.conf ]]; then
   n=$(grep -cvE '^[[:space:]]*(#|$)' "$HARNESS/stacks.conf" || true)
-  if [[ ${TEST_CMD:-}${LINT_CMD:-} == *stack-run.sh* ]]; then ok ".harness/stacks.conf ${n}줄, harness.conf에 stack-run.sh 연결됨"
+  if [[ ! -x $ROOT/scripts/stack-run.sh ]]; then warn ".harness/stacks.conf가 있지만 scripts/stack-run.sh가 없음 → install.sh . --pack monorepo"
+  elif [[ ${TEST_CMD:-}${LINT_CMD:-} == *stack-run.sh* ]]; then ok ".harness/stacks.conf ${n}줄, harness.conf에 stack-run.sh 연결됨"
   else warn ".harness/stacks.conf가 있지만 harness.conf가 scripts/stack-run.sh를 부르지 않음 (README \"멀티 스택\")"; fi
 fi
 
@@ -135,6 +139,10 @@ else
 fi
 
 # 4. 시크릿 (env-check.sh 요약. 이름·경로만 나온다)
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && [[ -f $ROOT/.claude/settings.json ]] && git check-ignore -q --no-index .claude/settings.json; then
+  warn ".claude/settings.json이 .gitignore로 제외됨 — 시크릿 deny 규칙이 커밋되지 않아 팀·리뷰어와 공유되지 않는다 → .gitignore에 !.claude/settings.json 추가"
+fi
+while IFS= read -r m; do [[ -n $m ]] && warn "$m"; done < <(secret_deny_warnings)
 if [[ -x $ROOT/scripts/env-check.sh ]] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   ec=$("$ROOT/scripts/env-check.sh" 2>&1); ec_rc=$?
   ef=$(grep -c '^FAIL' <<<"$ec" || true); ew=$(grep -c '^WARN' <<<"$ec" || true)
@@ -142,7 +150,7 @@ if [[ -x $ROOT/scripts/env-check.sh ]] && git rev-parse --is-inside-work-tree >/
   elif (( ew > 0 )); then warn "시크릿 점검 WARN ${ew}건 — scripts/env-check.sh로 확인한다"
   else ok "시크릿 점검 통과 (scripts/env-check.sh)"; fi
   # 건수는 위 한 줄로만 센다(중복 카운트 없음). 내용(이름·경로만)은 최대 5줄 덧붙인다
-  grep -E '^(FAIL|WARN) ' <<<"$ec" | head -5 | sed 's/^/       · /'
+  grep -E '^(FAIL|WARN) ' <<<"$ec" | grep -v -e 'Claude Code deny' -e '옛 시크릿 파일' | head -5 | sed 's/^/       · /'   # deny 범위 경고는 위에서 따로 보였다
 elif [[ -f $ROOT/.claude/settings.json ]]; then
   # Git 저장소가 아니면 env-check.sh가 돌지 않으므로 Claude 차단 규칙만 직접 본다
   while IFS= read -r m; do [[ -n $m ]] && warn "$m"; done < <(claude_deny_gaps)
@@ -151,10 +159,9 @@ fi
 # 5. 교차 리뷰 CLI
 check_cli
 
-# 6. 의사결정 레이어
-if [[ $DECIDER_PROVIDER == none ]]; then
-  info "의사결정 레이어: 꺼짐(none) — 규칙만 사용. 켜는 법은 README \"의사결정 레이어\""
-else
+# 6. 의사결정 레이어 (experimental, 켰을 때만 표시 — experimental/README.md)
+if [[ $DECIDER_PROVIDER != none ]]; then
+  [[ -x $ROOT/scripts/decide.sh ]] || warn "DECIDER_PROVIDER=${DECIDER_PROVIDER}인데 scripts/decide.sh가 없음 → experimental/README.md"
   key=no; [[ -n $(env_get DECIDER_API_KEY) ]] && key=yes
   info "의사결정 레이어: $DECIDER_PROVIDER · mode=$DECIDER_MODE · model=${DECIDER_MODEL:-기본} · URL $([[ -n ${DECIDER_BASE_URL:-} ]] && echo 있음 || echo 없음) · 키 $([[ $key == yes ]] && echo 있음 || echo 없음)"
   [[ $key == yes && -n ${DECIDER_BASE_URL:-} ]] || warn "키나 URL이 없어 규칙으로 폴백한다"
@@ -197,7 +204,7 @@ check_skills() {
     for d in "$r"/verify-*/; do [[ -f ${d}SKILL.md ]] && vhits="$vhits ${d%/}"; done
   done
   if [[ -n $vhits && -z $VC && -z $SC ]]; then
-    warn "검증 스킬이 있지만 harness.conf의 VERIFY_CMD·START_CMD가 비어 있음:$vhits → 스킬의 일괄 실행 스크립트를 VERIFY_CMD에 연결하거나 scripts/smoke.d/로 옮긴다"
+    warn "검증 스킬이 있지만 harness.conf의 VERIFY_CMD·START_CMD가 비어 있음:$vhits → 스킬의 일괄 실행 스크립트를 VERIFY_CMD에 연결한다"
   fi
   # codex·agy 리뷰어는 ~/.agents/skills(codex는 $CODEX_HOME/skills도)의 스킬 설명을 매 호출 읽는다(v4.4.1 실측: 스킬당 약 64~76토큰)
   rv=${ROLE_REVIEW:-}; fb=${ROLE_REVIEW_FALLBACK:-}; eff=$rv

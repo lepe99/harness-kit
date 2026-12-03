@@ -15,7 +15,7 @@
 # 상태: .harness/reviews/.pids/<ID> = 실행기(래퍼) PID<TAB>PGID<TAB>명령 표지, 로그: .harness/reviews/.logs/<ID>.log
 # 사용량 기록(v4.2.1, jq가 있을 때만): claude는 --output-format stream-json --verbose, codex는 --json, agy는 stream-json으로 띄우고
 #   실행기가 최종 응답을 꺼낸 뒤 도구 호출 수·git diff 호출 수·턴 수·토큰을 .harness/metrics/reviewer-usage.jsonl에 남긴다.
-#   (scripts/metrics.sh 6절이 슬롯·첨부 방식별로 비교한다. codex 이벤트 형식은 실사용 미검증.) REVIEW_USAGE=0이면 끈다(agy는 형식만 유지).
+#   (experimental metrics.sh 6절이 슬롯·첨부 방식별로 비교한다. codex 이벤트 형식은 실사용 미검증.) REVIEW_USAGE=0이면 끈다(agy는 형식만 유지).
 # 한계: 권한 승인 대기(perm)는 감지하지 못한다. 벤더 CLI 플래그가 바뀔 수 있으니 리허설(실제 0번 태스크)로 1회 확인한다.
 ORCH_NAME=cli
 _CLI_PIDS="$REVIEWS/.pids"

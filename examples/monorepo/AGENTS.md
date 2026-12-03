@@ -12,8 +12,8 @@
 | API 계약 | `backend/src/main/resources/openapi.yaml` (web의 타입은 여기서 생성) |
 | 진행 상태 | `.harness/NEXT.md` |
 | 리뷰 결과 | `.harness/reviews/` |
-| 스택별 명령 | `.harness/stacks.conf` (harness.conf는 `scripts/stack-run.sh`만 부른다) |
-| 비밀값 | `../.secrets/market.env` (양식 `.env.example`) — 저장소 밖 |
+| 스택별 명령 | `.harness/stacks.conf` (harness.conf는 `scripts/stack-run.sh`만 부른다 — `--pack monorepo`) |
+| 비밀값 | `~/.config/harness/secrets/market.env` (양식 `.env.example`) — 저장소 밖 |
 | 설계 결정 | `docs/adr/` |
 
 ## 1. 명세 요약
@@ -37,7 +37,7 @@
 
 ## 4. 보안 규칙 (위반은 BLOCKER)
 - 비밀 값을 읽거나 출력하거나 로그·문서·커밋에 남기지 않는다. 시크릿 파일과 `.env`는 열지 않는다.
-- 값이 필요한 실행은 `scripts/test.sh --live`·`smoke.sh`·`run-local.sh <명령>`이 그 프로세스에만 넣는다.
+- 값이 필요한 실행은 `scripts/test.sh --live`·`smoke.sh`(packs/app)·`run-local.sh <명령>`이 그 프로세스에만 넣는다.
 - `--no-verify`·`git add -f`·훅 변경으로 우회하지 않는다.
 - 판매자·구매자 ID는 서버가 세션에서 꺼낸다. 웹훅은 서명 검증 뒤에만 처리한다.
 - `web` 번들에 서버 키를 넣지 않는다(`VITE_` 접두 변수는 공개 값만).

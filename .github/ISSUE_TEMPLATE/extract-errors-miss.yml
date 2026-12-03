@@ -24,7 +24,7 @@ body:
         - ARCH (check.sh)
         - TEST (test.sh)
         - VERIFY (verify.sh)
-        - SMOKE (smoke.sh)
+        - SMOKE (smoke.sh, packs/app)
     validations:
       required: true
   - type: textarea

@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
 # 역할 슬롯(.harness/models.env)의 외부 에이전트를 백그라운드로 띄운다. 메인 세션은 기다리지 않는다.
-#   scripts/dispatch.sh review <ID> <A..B 범위> ["참고 절"] [--auto]  커밋 범위 diff 리뷰 (ROLE_REVIEW)
+#   scripts/dispatch.sh review <ID> <A..B 범위> ["참고 절"]          커밋 범위 diff 리뷰 (ROLE_REVIEW)
 #   scripts/dispatch.sh audit  <ID> [커밋]                           저장소 전체 감사 (ROLE_AUDIT)
 #   scripts/dispatch.sh task   <ID> "<지시>" [--fast]                시나리오 생성·명세 감사표·문서 대조 (ROLE_TASK, --fast면 ROLE_FAST)
 # 예) scripts/dispatch.sh review T03 HEAD~1..HEAD "AGENTS.md 4절, design.md 3.2"
 # 결과: .harness/reviews/<ID>.md  → 확인은 scripts/review-status.sh
 # 에이전트는 대상 커밋을 체크아웃한 별도 worktree에서 돈다. 메인의 미커밋 변경이 보이지 않고, 메인 작업 트리를 건드릴 수 없다.
 # 슬롯 형식: "<provider>/<model>:<thinking>". 메인과 같은 벤더의 리뷰 슬롯은 ROLE_REVIEW_FALLBACK으로 바꾼다(교차 모델 검증).
-# 환경변수: DRY_RUN=1(프롬프트만 출력), RETRY=1(미도착 작업 재실행), AUTO_ROUTE=1(=--auto, gate-commit.sh로 리뷰 강도 결정),
+# 환경변수: DRY_RUN=1(프롬프트만 출력), RETRY=1(미도착 작업 재실행),
 #          DISPATCH_THINKING(thinking 강제, 자동 조정 끔), DISPATCH_INLINE_MAX(diff 인라인 상한, 기본 300줄),
 #          DISPATCH_INLINE_BYTES(인라인 바이트 상한, 기본 32768 ≈ 8~10K 토큰. 넘는 diff는 핵심 파일만 이 안에 골라 넣는다. lockfile·minified는 본문에서 뺌),
 #          MODE_<provider>(권한 모드. 기본값은 scripts/orch.d/<ORCH_BACKEND>.sh 의 orch_mode).
-# 의사결정 레이어(DECIDER_PROVIDER != none)가 켜져 있으면 review는 --auto가 아니어도 gate-commit.sh 판단을 기록만 한다(DRY_RUN 제외).
+# experimental(키트 experimental/README.md): --auto·AUTO_ROUTE=1(gate-commit.sh로 리뷰 강도 결정), 의사결정 레이어 섀도 기록.
+#   scripts/gate-commit.sh를 프로젝트에 복사했을 때만 동작한다.
 # .pending: ID<TAB>시작시각<TAB>worktree<TAB>agent ID<TAB>범위 SHA(review만)
 # 계측(v4.2.1): review를 띄우면 첨부 방식(full·selective·none·noise)·첨부 파일 수·바이트·미첨부 수·프롬프트 크기를
-#   .harness/metrics/dispatch.jsonl에 한 줄 남긴다(DRY_RUN 제외, jq 불필요). 리뷰어 사용량(orch.d/_cli-run.sh)과 함께 scripts/metrics.sh 6절이 본다.
-# 오케스트레이터: ORCH_BACKEND(models.env, 기본 cli | paseo) — scripts/orch.sh 참고.
+#   .harness/metrics/dispatch.jsonl에 한 줄 남긴다(DRY_RUN 제외, jq 불필요). 리뷰어 사용량(orch.d/_cli-run.sh)과 함께 experimental metrics.sh가 본다.
+# 오케스트레이터: ORCH_BACKEND(models.env, 기본 cli) — scripts/orch.sh 참고.
 set -euo pipefail
 shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2+: 치환 값의 & 를 문자 그대로 둔다
 source "$(dirname "$0")/lib.sh"
@@ -164,6 +165,7 @@ if [[ $MODE == review ]]; then
 
   # 자동 라우팅(옵션): 생략·강도·계약 참고 절
   if [[ $AUTO == 1 ]]; then
+    [[ -x $ROOT/scripts/gate-commit.sh ]] || die "--auto(AUTO_ROUTE)는 experimental 기능이다 — scripts/gate-commit.sh 없음 (키트 experimental/README.md)"
     if [[ ${DRY_RUN:-} == 1 ]]; then   # 미리보기: 외부 호출·기록 없이 규칙 결과만
       route=$(DECIDER_PROVIDER=none GATE_NO_LOG=1 "$ROOT/scripts/gate-commit.sh" "$RANGE") || die "gate-commit.sh 실패"
     else
@@ -179,7 +181,7 @@ if [[ $MODE == review ]]; then
     if printf '%s' "$route" | grep -qE '"touches_contract"[[:space:]]*:[[:space:]]*true' && [[ $REFS != *"AGENTS.md 0절"* ]]; then
       if [[ $REFS == 없음 ]]; then REFS="AGENTS.md 0절"; else REFS="$REFS, AGENTS.md 0절"; fi
     fi
-  elif [[ ${DRY_RUN:-} != 1 && $DECIDER_PROVIDER != none ]]; then
+  elif [[ ${DRY_RUN:-} != 1 && $DECIDER_PROVIDER != none && -x $ROOT/scripts/gate-commit.sh ]]; then
     # 섀도 기록용: 의사결정 레이어가 켜져 있으면 --auto가 아니어도 판단을 기록만 한다(결과는 쓰지 않고, 실패해도 계속)
     HARNESS_REVIEW_ID=$ID "$ROOT/scripts/gate-commit.sh" "$RANGE" >/dev/null 2>&1 || true
   fi
@@ -265,7 +267,7 @@ AGENT=$(orch_run "$ID $MODE ($PROVIDER_MODEL)" "$PROVIDER_MODEL" "$AGENT_MODE" "
 if [[ -f $PENDING ]]; then awk -F'\t' -v id="$ID" '$1!=id' "$PENDING" >"$PENDING.tmp" && mv "$PENDING.tmp" "$PENDING"; fi
 printf '%s\t%s\t%s\t%s\t%s\n' "$ID" "$(date +%s)" "$WT" "$AGENT" "$RANGE_SHA" >>"$PENDING"
 a_disp=$AGENT; [[ $a_disp == *:* ]] || a_disp=${a_disp:0:7}   # paseo UUID만 줄인다. cli:<ID>:<PID>는 그대로
-# 계측 기록(review만, 실패해도 무시): scripts/metrics.sh 6절이 리뷰어 사용량(reviewer-usage.jsonl)과 ID로 연결한다
+# 계측 기록(review만, 실패해도 무시): experimental metrics.sh가 리뷰어 사용량(reviewer-usage.jsonl)과 ID로 연결한다
 if [[ $MODE == review ]]; then
   mkdir -p "$HARNESS/metrics" 2>/dev/null && printf '{"kind":"review_dispatch","ts":%s,"id":%s,"range_sha":%s,"slot":%s,"thinking":%s,"inline":"%s","changed_lines":%s,"files":%s,"attached_files":%s,"attached_bytes":%s,"budget":%s,"unlisted_n":%s,"prompt_bytes":%s}\n' \
     "$(date +%s)" "$(json_str "$ID")" "$(json_str "$RANGE_SHA")" "$(json_str "$PROVIDER_MODEL")" "$(json_str "${THINK:-}")" "$INL_MODE" \

@@ -1,12 +1,12 @@
 # harness-kit
 
 > **Claude Code · Codex · Antigravity CLI(agy)로 실제 프로젝트를 개발할 때 쓰는 경량 운영 하네스**  
-> 버전 **v4.4.2** (2026-12-01) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`examples/`](./examples/) · [`guides/`](./guides/) · [MIT](./LICENSE)
+> 버전 **v4.5.0** (2026-12-03) · [`CHANGELOG.md`](./CHANGELOG.md) · [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`examples/`](./examples/) · [`guides/`](./guides/) · [MIT](./LICENSE)
 
-별도 서버나 프레임워크 없이, **짧은 규칙 파일(111줄)과 쉘 스크립트**만 프로젝트에 복사해 바로 씁니다.
+별도 서버나 프레임워크 없이, **짧은 규칙 파일(91줄)과 쉘 스크립트**만 프로젝트에 복사해 바로 씁니다.
 
-- **토큰 절약** — 상시 로드 규칙은 111줄로 유지하고, 린트·테스트는 LLM 토큰을 쓰지 않는 쉘 스크립트(`check.sh`)가 돌려 핵심 1~15줄만 에이전트에게 넘깁니다.
-- **시크릿 격리** — 비밀 값은 저장소 밖 파일 하나에만 두고 도구 차단·프로세스 주입·커밋 훅·점검으로 5중 방어합니다.
+- **비용** — 하네스는 교차 리뷰·승격·보안 점검을 더하는 만큼 일을 늘립니다. 짧은 단일 작업에서는 그 몫(구현 비용 증가)을 기본 Claude Code 대비 **+15% 이내**로 묶는 것이 목표입니다. 긴 다중 세션 작업에서는 `/compact`·`NEXT.md` 인계로 컨텍스트 팽창을 막고 승격 루프로 품질을 유지합니다. 린트·테스트는 LLM 토큰을 쓰지 않는 쉘 스크립트(`check.sh`)가 돌려 요약만 넘깁니다.
+- **시크릿 격리** — 비밀 값은 저장소 밖 파일 하나에만 두고, 도구 차단·프로세스 주입·커밋 훅·점검을 겹쳐 둡니다. 각 층이 막는 범위와 한계는 [보안](#보안)에 실측대로 적었습니다.
 - **기계적 품질** — 반복 실수는 말 대신 린트·구조 규칙으로 승격하고, 커밋마다 **다른 벤더 CLI**가 기다림 없이 교차 리뷰합니다.
 
 ---
@@ -31,7 +31,7 @@
 
 ```mermaid
 flowchart LR
-  A["규칙 로드<br/>AGENTS.md + HARNESS.md (111줄)"] --> M["메인 세션 1개<br/>구현"]
+  A["규칙 로드<br/>AGENTS.md + HARNESS.md (91줄)"] --> M["메인 세션 1개<br/>구현"]
   M --> C["scripts/check.sh<br/>린트·경계·테스트 (0토큰)"]
   C -->|PASS| H["pre-commit 훅<br/>비밀 검사"]
   H --> K[("git commit")]
@@ -40,7 +40,7 @@ flowchart LR
   R --> S["review-status.sh<br/>BLOCKER·MAJOR 요약"]
   S -->|"반복 실수"| L["린트·구조 규칙 승격"]
   L --> C
-  S --> X[".harness/metrics/<br/>계측 (metrics.sh)"]
+  S --> X[".harness/metrics/<br/>계측 원자료"]
 ```
 
 **파일 지도 — 이 파일은 누가 읽고 누가 고치나요?**
@@ -52,7 +52,7 @@ flowchart LR
 | `harness.conf` | `check.sh`·`verify.sh` 등 | 사람·에이전트 (린트·테스트·기동 명령) | O |
 | `.harness/models.env` / `.harness/models.local.env` | `dispatch.sh`·`doctor.sh` | 팀 / 개인 (`scripts/configure.sh`) | O / X |
 | `.env.example` | `env-check.sh`·`init-secrets.sh` | 사람 (비밀 키 **이름만**, 값은 비움) | O |
-| `../.secrets/<repo>.env` | 실행 프로세스에만 주입 | 사람만 (에이전트는 열지 않음) | 저장소 밖 |
+| `~/.config/harness/secrets/<repo>.env` | 실행 프로세스에만 주입 | 사람만 (에이전트는 열지 않음) | 저장소 밖 |
 | `.githooks/pre-commit` | Git (커밋마다) | 키트 — 직접 고치지 않음 | O |
 
 ---
@@ -61,7 +61,7 @@ flowchart LR
 
 | 자주 겪는 문제 | 하네스의 해결 |
 |---|---|
-| 규칙을 `CLAUDE.md`에 다 적으면 매 턴 수천 토큰이 빠지고, 긴 실패 로그가 컨텍스트를 채움 | 상시 로드 **111줄** + 0토큰 쉘 스크립트(`check.sh`)가 **핵심 1~15줄 요약**만 전달 |
+| 규칙을 `CLAUDE.md`에 다 적으면 매 턴 수천 토큰이 빠지고, 긴 실패 로그가 컨텍스트를 채움 | 상시 로드 **91줄** + 0토큰 쉘 스크립트(`check.sh`)가 **요약(통과 수·오류 1~15줄)**만 전달 |
 | "말로 한 주의"는 대화가 길어지면 금세 다시 깨짐 | 반복 실수를 **린트·경계 규칙·타입·구조로 승격**해 커밋 전에 기계적으로 차단([교정 승격 루프](#교정-승격-루프)) |
 | 같은 모델의 자기 리뷰는 맹점이 있고, 리뷰를 기다리면 작업 흐름이 끊김 | 커밋 직후 **다른 벤더 CLI**가 격리된 읽기 전용 worktree에서 **비동기** 교차 리뷰 |
 | 프로젝트 안 `.env`는 에이전트가 읽거나 커밋에 섞일 위험 | 비밀 값은 **저장소 밖 파일 하나**에만 두고 도구 차단·프로세스 주입·커밋 훅·점검으로 격리([보안](#보안)) |
@@ -96,7 +96,7 @@ cd <내_프로젝트> && ~/.cache/harness-kit/install.sh .
 ```
 
 - **기존 파일과 Git 훅을 덮어쓰지 않습니다.** 이미 있는 `AGENTS.md`·`harness.conf`·`.env.example`·`.claude/settings.json`·기존 훅(`.husky`·`.git/hooks/`)은 보존하고 합칠 방법만 안내합니다.
-- 설치가 끝나면 교차 리뷰 CLI를 자동 점검합니다. 기본 리뷰어 CLI가 없거나 `paseo`가 감지되면 **설정을 지금 맞출지 한 번만** 묻습니다(대화형일 때).
+- 설치가 끝나면 교차 리뷰 CLI를 자동 점검합니다. 기본 리뷰어 CLI가 없으면 **설정을 지금 맞출지 한 번만** 묻습니다(대화형일 때).
 - **메인·리뷰어 벤더 설정**은 언제든 `scripts/configure.sh`로 바꿀 수 있습니다. 팀 설정(`.harness/models.env`)은 건드리지 않고 개인 파일(`.harness/models.local.env`, gitignore)만 안전하게 고칩니다.
   ```bash
   scripts/configure.sh                                              # 대화형: CLI 감지 → 번호 선택 (Enter = 추천값)
@@ -185,7 +185,7 @@ scripts/dispatch.sh review PR-order main..HEAD
 | 명령 | 언제 쓰나요 | 하는 일 |
 |---|---|---|
 | **`scripts/check.sh`** | 커밋 전 | 린트 → 경계 → 테스트를 순서대로 돌리고 단계별 1줄 요약 (`--lint`, `--all`) |
-| **`scripts/dispatch.sh`** | 커밋 직후 · 보조 작업 | `review <ID> <A..B> ["참고"]` 교차 리뷰(`--auto`), `task <ID> "<지시>"`(`--fast`), `audit FINAL` |
+| **`scripts/dispatch.sh`** | 커밋 직후 · 보조 작업 | `review <ID> <A..B> ["참고"]` 교차 리뷰, `task <ID> "<지시>"`(`--fast`), `audit FINAL` |
 | **`scripts/review-status.sh`** | 태스크 사이 | 도착한 판정·BLOCKER/MAJOR·승격 후보 요약 (`--done <ID>`, `--drop <ID>`) |
 | **`scripts/doctor.sh`** | 설치 후 · 이상할 때 | 키트 버전·빈칸·훅·시크릿·교차 리뷰 CLI(버전 포함)·외부 스킬 한 화면 진단 (`--cli`) |
 | `scripts/configure.sh` | 벤더·리뷰어 변경 | 개인 설정 대화형·1줄 변경 (`--show`, `--dry-run`, `--reset`) |
@@ -197,14 +197,12 @@ scripts/dispatch.sh review PR-order main..HEAD
 | 명령 | 용도 |
 |---|---|
 | `scripts/test.sh` | 테스트만 실행하고 요약 출력 (`--tests ...` 개별 재실행, `--live` 시크릿 주입 외부 테스트) |
-| `scripts/init-secrets.sh` · `scripts/pull-secrets.sh` | 저장소 밖 시크릿 파일 양식 생성(`--home`) · AWS SSM에서 내려받기 |
+| `scripts/init-secrets.sh` | 저장소 밖 시크릿 파일 양식 생성(`~/.config/harness/secrets/<repo>.env`) |
 | `scripts/env-check.sh` | 시크릿 권한(600/700)·git 유출·양식 대조·Claude 차단 규칙 점검 |
 | `scripts/run-local.sh <명령>` | 시크릿을 해당 프로세스에만 주입해 로컬 실행 |
-| `scripts/probe.sh <모델>` | 외부 API 실제 요청·응답 스펙 실측 → `AGENTS.md` 3절 |
-| `scripts/metrics.sh` | 리뷰어 사용량·의사결정 레이어 관측 (`--share` 공유용 요약) |
-| `scripts/lib.sh` · `scripts/orch.sh` · `scripts/orch.d/` | 공통 함수 · 외부 에이전트 실행 어댑터(`cli` 기본, `paseo` 선택) |
-| `scripts/gate-commit.sh` · `scripts/decide.sh` · `scripts/gate-questions.json` | 커밋별 리뷰 강도 판단 · 선택 의사결정 레이어 |
-| `scripts/smoke.sh` · `scripts/stack-run.sh` · `scripts/loop-guard.sh` | 웹 서버 스모크 · 모노레포 스택 디스패처 · 반복 실패 감지 |
+| `scripts/lib.sh` · `scripts/orch.sh` · `scripts/orch.d/` | 공통 함수 · 외부 에이전트 실행 어댑터(`cli`) |
+| `scripts/loop-guard.sh` | 반복 실패 감지(`check`·`test`·`verify`가 내부에서 부름) |
+| `scripts/smoke.sh` · `scripts/stack-run.sh` | 웹 서버 스모크(팩 `app`) · 모노레포 스택 디스패처(팩 `monorepo`) — [도메인 팩](#도메인-팩) |
 
 </details>
 
@@ -230,11 +228,11 @@ scripts/dispatch.sh review PR-order main..HEAD
 ## 런타임 검증
 `scripts/verify.sh`가 진입점입니다.
 - `VERIFY_CMD`가 설정되어 있으면 해당 명령을 실행하고 `.harness/verify/<시각>-<PID>/summary.md`에 증거를 남깁니다(시크릿 미주입).
-- `VERIFY_CMD`가 없고 `START_CMD`가 있으면 `smoke.sh`가 앱을 전용 포트에 띄워 `scripts/smoke.d/*.sh`를 실행한 뒤 정리합니다.
+- `VERIFY_CMD`가 없고 `START_CMD`가 있으면 `smoke.sh`(팩 `app` — 설치 때 `START_CMD`를 감지하면 함께 설치)가 앱을 전용 포트에 띄워 `scripts/smoke.d/*.sh`를 실행한 뒤 정리합니다.
 - 둘 다 비어 있으면 `검증 미설정`(exit 2)으로 생략됩니다. 이 명령들은 보안상 `harness.conf` 값만 읽으며 환경변수로 덮어쓸 수 없습니다.
 
 ## 멀티 스택
-모노레포에서는 `.harness/stacks.conf`에 스택별 명령을 적고 `harness.conf`에서 `scripts/stack-run.sh`를 연결합니다. **변경된 스택만** 실행하고 문서만 바뀌면 건너뜁니다(작업 트리가 깨끗하거나 공용 파일이 바뀌면 전체 실행). 완성 예시는 [`examples/monorepo/`](./examples/monorepo/)에 있습니다.
+모노레포에서는 `.harness/stacks.conf`에 스택별 명령을 적고 `harness.conf`에서 `scripts/stack-run.sh`(팩 `monorepo` — `install.sh --write-stacks`나 `--pack monorepo`로 설치)를 연결합니다. **변경된 스택만** 실행하고 문서만 바뀌면 건너뜁니다(작업 트리가 깨끗하거나 공용 파일이 바뀌면 전체 실행). 완성 예시는 [`examples/monorepo/`](./examples/monorepo/)에 있습니다.
 ```text
 # .harness/stacks.conf — <디렉터리>|<lint|arch|test>|<명령>
 backend|test|./gradlew -p backend test --console=plain
@@ -246,10 +244,12 @@ TEST_CMD="scripts/stack-run.sh test"; LINT_CMD="scripts/stack-run.sh lint"; TEST
 ```
 
 ## 도메인 팩
-코어만으로도 완전히 동작하며, 필요한 도메인 팩만 `--pack <이름>`으로 추가합니다.
+코어만으로도 완전히 동작하며, 필요한 팩만 `--pack <이름>`으로 추가합니다(`install.sh . --update`는 설치된 `app`·`monorepo` 스크립트도 함께 갱신).
 | 팩 | 추가되는 파일 | 용도 |
 |---|---|---|
-| `ui` | `docs/design-system.md`, `scripts/smoke.d/10-ui-visual.sh`, `.harness/templates/ui-review.md` | 데스크톱·모바일 스크린샷 + 콘솔 오류·5xx 0건 단언(Playwright / `UI_DRIVER_CMD`) |
+| `app` | `scripts/smoke.sh`, `scripts/smoke.d/00-boot.sh` | 웹 서버 기동 스모크(`START_CMD`를 감지하면 자동 설치) |
+| `monorepo` | `scripts/stack-run.sh` | 스택별 명령 디스패처(`--write-stacks`면 자동 설치) — [멀티 스택](#멀티-스택) |
+| `ui` | `docs/design-system.md`, `scripts/smoke.d/10-ui-visual.sh`, `.harness/templates/ui-review.md` (+ `app`) | 데스크톱·모바일 스크린샷 + 콘솔 오류·5xx 0건 단언(Playwright / `UI_DRIVER_CMD`) |
 | `infra` | `docs/design-infra.md`, `.claude/settings.infra.example.json`, `harness.conf.infra.example` | 읽기 전용 검사 + `terraform plan`. 1차 경계는 **읽기 전용 자격증명** |
 | `cli` | `scripts/verify-cli.sh`, `harness.conf.cli.example` | 사례별 종료 코드·stdout·stderr 스냅샷 검증 |
 
@@ -264,8 +264,8 @@ Lauren Tan의 Poteto Pyramid를 참고해, 반복 실수는 문서 문장 대신
 scripts/configure.sh --main codex --review claude/default:medium   # .harness/models.local.env에 기록
 ```
 - `ROLE_REVIEW`가 `MAIN_VENDOR`와 같은 벤더이면 `ROLE_REVIEW_FALLBACK`으로 자동 전환됩니다(`configure.sh --show`에서 실제 슬롯 확인).
-- 300줄·32KB를 넘는 diff는 핵심 파일만 선별해 첨부하고, 리뷰어 사용량은 `scripts/metrics.sh` 6절에서 비교할 수 있습니다.
-- **조합별 프리셋 6종·FAQ·튜닝 변수·새 어댑터 만들기**: [`guides/custom-models-orch.md`](./guides/custom-models-orch.md) (스캐폴드 [`examples/custom-orch.sh`](./examples/custom-orch.sh))
+- 300줄·32KB를 넘는 diff는 핵심 파일만 선별해 첨부합니다. 리뷰어 사용량 원자료는 `.harness/metrics/reviewer-usage.jsonl`에 쌓입니다.
+- **조합별 프리셋·FAQ·튜닝 변수·새 어댑터 만들기**: [`guides/custom-models-orch.md`](./guides/custom-models-orch.md) (스캐폴드는 [`experimental/`](./experimental/README.md))
 
 ## 외부 스킬과 함께 쓰기
 키트는 외부 스킬 없이도 100% 동작합니다. 함께 쓴다면 **하네스는 운영 레일, 외부 스킬은 메인 세션에서 단계당 한 번 쓰는 플레이북**으로 역할을 나눕니다.
@@ -274,14 +274,14 @@ scripts/configure.sh --main codex --review claude/default:medium   # .harness/mo
 - **설치 위치 실측표·선별 설치 명령·단계별 접점·1사이클 워크스루·복붙 프롬프트**: [`guides/skills.md`](./guides/skills.md)
 
 ## 보안
-비밀 값은 **저장소 밖 파일 하나**(`../.secrets/<repo>.env`, 폴더 700 / 파일 600)에만 두고, 저장소에는 값이 빈 `.env.example`만 커밋합니다.
-| 방어층 | 장치 | 막는 것 |
+비밀 값은 **저장소 밖 파일 하나**(`~/.config/harness/secrets/<repo>.env`, 폴더 700 / 파일 600)에만 두고, 저장소에는 값이 빈 `.env.example`만 커밋합니다.
+| 방어층 | 장치 | 막는 것 (Claude Code 2.1.332 실측) |
 |---|---|---|
-| 0. 위치 격리 | `../.secrets/`, `init-secrets.sh`, `pull-secrets.sh` | 워크스페이스·Git·리뷰 worktree 안에 시크릿 자체가 없음 |
-| 1. 도구 차단 | `.claude/settings.json` `deny` | 시크릿 파일·`.env` Read/Edit, `--no-verify`·`git add -f` 우회 |
-| 2. 프로세스 주입 | `run-local.sh`, `test.sh --live`, `smoke.sh`, `probe.sh` | 실행 프로세스에만 주입(에이전트 화면·메인 쉘 미노출) |
-| 3. 커밋 훅 | `.githooks/pre-commit` | `.env`·`*.pem`, 키 패턴, 시크릿 실제 값 커밋 차단 |
-| 4. 점검 | `scripts/env-check.sh` | 권한 위반, 과거 커밋 유출, 양식 불일치, 차단 규칙 누락(시크릿 폴더·`.env`) |
+| 0. 위치 격리 | `~/.config/harness/secrets/`, `init-secrets.sh` | 워크스페이스·Git·리뷰 worktree 안에 시크릿 자체가 없음 |
+| 1. 도구 차단 | `.claude/settings.json` `deny` | 시크릿 파일·`.env`의 `Read`·`Edit`와 `cat`·`grep`·`cp` 같은 직접 읽기, `--no-verify`·`git add -f` 우회. **간접 읽기(`python3 -c open(...)`·`source`·`< .env`)는 막지 못함** |
+| 2. 프로세스 주입 | `run-local.sh`, `test.sh --live`, `smoke.sh`(팩 `app`) | 실행 프로세스에만 주입(에이전트 화면·메인 쉘 미노출), `--live` 실패 출력은 값을 가림 |
+| 3. 커밋 훅 | `.githooks/pre-commit` | `.env`·`*.pem`, 키 패턴, 시크릿 파일의 실제 값(형식 무관) 커밋 차단 |
+| 4. 점검 | `scripts/env-check.sh` | 권한 위반, 과거 커밋 유출, 양식 불일치, 차단 규칙 누락, deny가 닿지 않는 위치의 시크릿 파일 |
 
 ```bash
 # 1) 이름만 등록 → 저장소 밖 시크릿 파일 생성(700/600), 실제 값은 편집기로 직접 입력
@@ -291,11 +291,12 @@ scripts/env-check.sh && scripts/run-local.sh ./gradlew bootRun
 ```
 
 <details>
-<summary>보안 한계 · 업데이트 범위 · 커밋할 파일</summary>
+<summary>보안 한계 · 옛 위치에서 옮기기 · 업데이트 범위 · 커밋할 파일</summary>
 
-- **보안 한계**: 1층은 실수 방지용(간접 읽기 미차단)이므로 0층 위치 격리가 기본입니다. 기존 `.claude/settings.json`이 있다면 `deny` 항목을 직접 합치세요. `smoke.d/`·`harness.conf` 변경은 `gate-commit.sh`가 `high`로 분류합니다.
-- **업데이트(`install.sh . --update`)**: 키트 소유 파일(`scripts/` 중 `smoke.d/` 제외, `.githooks/`, `.harness/HARNESS.md`·`TROUBLESHOOTING.md`·`VERSION`, 기본 템플릿 4개)만 `.harness/.bak/<시각>/`에 백업 후 갱신합니다. 사용자 파일(`AGENTS.md`·`harness.conf`·`NEXT.md`·`models.env`·`models.local.env`·`.claude/settings.json`·`.env.example`·`smoke.d/`)은 건드리지 않습니다.
-- **커밋할 파일**: `AGENTS.md`·`CLAUDE.md`·`harness.conf`·`.harness/models.env`·`.harness/templates/`·`.env.example`·`.githooks/`(리뷰어가 worktree에서 읽습니다). 상시 로드 문서(`AGENTS.md` + `HARNESS.md`)는 111줄 / 10,785B 이하를 유지합니다.
+- **보안 한계**: 1층은 실수 방지용입니다. 인터프리터·`source`·리다이렉션을 거친 간접 읽기는 막지 못하므로, 실제 방어선은 0층(값이 작업 트리 밖에 있음)과 `AGENTS.md` 4절 규칙입니다. Claude Code는 `deny`의 `../` 상대 경로를 적용하지 않으므로, 시크릿 파일은 `~/`나 절대 경로(`//`)로 적을 수 있는 위치에 둡니다. 기존 `.claude/settings.json`이 있다면 `deny` 항목을 직접 합치세요.
+- **옛 위치(`../.secrets/<repo>.env`, v4.4 이하 기본값)**: 읽기 대체 경로로만 남아 있고, `deny`가 닿지 않습니다. `env-check.sh`·`doctor.sh`가 옮기는 명령을 알려 줍니다: `mkdir -p ~/.config/harness/secrets && chmod 700 ~/.config/harness/secrets && mv ../.secrets/<repo>.env ~/.config/harness/secrets/`.
+- **업데이트(`install.sh . --update`)**: 키트 소유 파일(`scripts/` 중 `smoke.d/` 제외, `.githooks/`, `.harness/HARNESS.md`·`TROUBLESHOOTING.md`·`VERSION`, 기본 템플릿 4개, 설치된 팩 `app`·`monorepo`의 스크립트)만 `.harness/.bak/<시각>/`에 백업 후 갱신합니다. 사용자 파일(`AGENTS.md`·`harness.conf`·`NEXT.md`·`models.env`·`models.local.env`·`.claude/settings.json`·`.env.example`·`smoke.d/`)은 건드리지 않습니다. v4.5.0에서 `experimental/`로 옮긴 스크립트는 지우지 않고 안내만 합니다.
+- **커밋할 파일**: `AGENTS.md`·`CLAUDE.md`·`harness.conf`·`.harness/models.env`·`.harness/templates/`·`.env.example`·`.githooks/`·`.claude/settings.json`(리뷰어가 worktree에서 읽습니다). `AGENTS.md`는 150줄 이내로 관리합니다(`doctor.sh` 기준).
 
 </details>
 
@@ -303,17 +304,13 @@ scripts/env-check.sh && scripts/run-local.sh ./gradlew bootRun
 
 # 고급 옵션 (선택)
 
-기본 설치에는 필요하지 않습니다. 팀·장기 프로젝트에서 필요할 때만 켜세요. 상세 설명은 [`guides/decider-and-metrics.md`](./guides/decider-and-metrics.md)에 있습니다.
-
-## 의사결정 레이어
-기본값(`DECIDER_PROVIDER="none"`)은 외부 호출이나 `jq` 없이 로컬 규칙으로만 동작합니다. `dispatch.sh review --auto`(또는 `AUTO_ROUTE=1`)를 쓰면 `gate-commit.sh`가 커밋별 리뷰 강도(`skip`·`low`·`medium`·`high`)를 자동으로 정합니다.
-- **TypeSafe Jev 연동**: `scripts/configure.sh --decider jev --mode shadow` → 시크릿 파일에 `DECIDER_API_KEY` 입력 → `scripts/decide.sh --probe`로 연결을 확인합니다. 관찰 질문 6개만 묻고 최종 강도는 코드(진리표)가 결정하며, 레닥션된 diff 발췌가 외부로 전송되므로 팀 동의 후 켜세요.
-- **모드**: `shadow`(기록만, 기본) → `escalate`(상향만 반영, **장기 권장**) → `enforce`(하향까지 반영, `scripts/metrics.sh`로 하향 안전성을 확인한 뒤에만 사용).
-- **관측·공유**: `scripts/metrics.sh`로 하향 안전성·승격 효과·리뷰어 사용량을 확인하고, `scripts/metrics.sh --share`로 경로·SHA가 빠진 공유용 요약을 뽑아 이슈 템플릿 "실측 지표 공유"에 제보할 수 있습니다.
+기본 설치에는 필요하지 않습니다.
 
 ## 오케스트레이터 · 기타
-- **`ORCH_BACKEND`**: 기본 `cli`는 외부 도구 없이 벤더 CLI를 **읽기 전용 백그라운드 프로세스**로 띄웁니다(전체 권한·bypass 금지, git 쓰기 옵션 차단 래퍼 적용). `paseo`로 바꾸면 권한 승인 대기 상태까지 보입니다(`scripts/configure.sh --orch paseo`).
-- **OS 샌드박스 · TokenEconomizer**: 상세 설정은 [`guides/decider-and-metrics.md`](./guides/decider-and-metrics.md) 3절을 참고하세요.
+- **`ORCH_BACKEND`**: 기본 `cli`는 외부 도구 없이 벤더 CLI를 **읽기 전용 백그라운드 프로세스**로 띄웁니다(전체 권한·bypass 금지, git 쓰기 옵션 차단 래퍼 적용). 다른 오케스트레이터는 어댑터(`scripts/orch.d/<이름>.sh`)를 추가해 붙입니다([`guides/custom-models-orch.md`](./guides/custom-models-orch.md) Q4).
+
+## experimental
+v4.5.0 빼기 감사에서 기본 흐름에 쓰이지 않았거나 효과가 확인되지 않은 기능 — TypeSafe Jev 의사결정 레이어(`decide.sh`), 리뷰 자동 라우팅(`--auto`, `gate-commit.sh`), 계측 집계(`metrics.sh`), 팀 시크릿 배포(`pull-secrets.sh`), paseo 어댑터 — 은 [`experimental/`](./experimental/README.md)로 옮겼습니다. 설치기는 복사하지 않으며, 필요하면 그 문서대로 직접 켭니다.
 
 ---
 
@@ -321,4 +318,4 @@ scripts/env-check.sh && scripts/run-local.sh ./gradlew bootRun
 - Lauren Tan (`@poteto`), [All Code Is Slop (Except Mine)](https://www.youtube.com/watch?v=O_zcc6Xl12g) ([AI Engineer Talk Page](https://ai.engineer/talks/O_zcc6Xl12g-all-code-is-slop-except-mine)) — Poteto Pyramid, 교정 승격 루프, 주석 정리
 - [`cursor/plugins` `pstack`](https://github.com/cursor/plugins/tree/main/pstack) — 선택 외부 스킬(검증·교정 승격) — [`guides/skills.md`](./guides/skills.md)
 - [`mattpocock/skills`](https://github.com/mattpocock/skills) — 선택 외부 스킬(설계·명세·태스크 분해)
-- [TypeSafe AI (System One / Jev)](https://docs.typesafe.ai/) — 선택 의사결정 레이어 API 규격
+- [TypeSafe AI (System One / Jev)](https://docs.typesafe.ai/) — experimental 의사결정 레이어 API 규격

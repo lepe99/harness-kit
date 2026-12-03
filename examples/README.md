@@ -6,7 +6,6 @@
 |---|---|---|
 | [`single-app/`](./single-app/) | Spring Boot 단일 API 서버(예약 서비스) | `AGENTS.md`, `harness.conf` |
 | [`monorepo/`](./monorepo/) | 백엔드(Gradle)·프론트(Node)·배치(Go) 모노레포 | `AGENTS.md`, `harness.conf`, `.harness/stacks.conf` |
-| [`custom-orch.sh`](./custom-orch.sh) | 커스텀 오케스트레이터 어댑터 스캐폴드(필수 함수 6개) | 복사 → `scripts/orch.d/<이름>.sh` |
 
 쓰는 법
 - 그대로 복사하지 않는다. 절의 구성과 문장 길이만 참고하고, 내용은 내 프로젝트에서 확인한 것만 적는다.

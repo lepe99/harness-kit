@@ -15,7 +15,7 @@ DIFF_NOISE=(':!*-lock.*' ':!*.lock' ':!*.min.*' ':!*.map')
 SECRET_RE='sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'   # 키 형태 문자열
 SECRET_FILE_RE='(^|/)\.env(\.[^/]*)?$|\.pem$|\.key$|\.p12$|\.jks$|(^|/)cookies\.txt$|(^|/)\.secrets/'   # 비밀 파일 이름 (.env.example은 호출자가 제외)
 SECRET_NAME_RE='KEY|SECRET|TOKEN|PASS|PWD|CREDENTIAL|AUTH|PRIVATE'                     # 이름으로 비밀을 추정할 때
-# 외부 전송용 레닥션 패턴(decide.sh가 jq gsub로 파싱된 문자열에 적용). pre-commit의 SECRET_RE와 분리해 그 오탐률을 유지한다
+# 외부 전송·로그 가림용 레닥션 패턴(mask_secrets, experimental decide.sh). pre-commit의 SECRET_RE와 분리해 그 오탐률을 유지한다
 REDACT_RE="$SECRET_RE"'|(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abp]-[A-Za-z0-9-]{10,}'\
 '|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|Bearer [A-Za-z0-9._-]{20,}'\
 '|([Pp]assword|[Ss]ecret|[Tt]oken|[Aa]pi[_-]?[Kk]ey)[[:space:]]*[:=][[:space:]]*['"'"'"]?[^[:space:]'"'"'",}]{8,}'
@@ -31,12 +31,12 @@ load_conf() {
 }
 # 키 목록에 없는 설정은 환경변수로 덮어쓸 수 없다(항상 harness.conf 값):
 #   PRECOMMIT_LINT·MD_ALLOW_RE(훅을 끄지 못하게), VERIFY_CMD·START_CMD·BUILD_CMD·LIVE_TEST_CMD
-#   (샌드박스 밖·시크릿 주입 경로에서 도는 명령이라 `START_CMD='...' scripts/smoke.sh` 같은 임의 명령 실행을 막는다.
-#    harness.conf에 그 줄이 없어도 환경변수 값이 남지 않게 먼저 지운다. 빌드 생략은 smoke.sh --no-build)
+#   (샌드박스 밖·시크릿 주입 경로에서 도는 명령이라 `START_CMD='...' scripts/verify.sh` 같은 임의 명령 실행을 막는다.
+#    harness.conf에 그 줄이 없어도 환경변수 값이 남지 않게 먼저 지운다)
 unset VERIFY_CMD START_CMD BUILD_CMD LIVE_TEST_CMD
 load_conf "$ROOT/harness.conf" "TEST_CMD TEST_REPORTS LINT_CMD ARCH_CHECK_CMD HEALTH_PATH SMOKE_PORT BOOT_TIMEOUT"
 
-# 경로 분류 (grep -E). gate-commit.sh(리뷰 강도)와 dispatch.sh(대형 diff 선별 인라인)가 함께 쓴다.
+# 경로 분류 (grep -E). dispatch.sh(대형 diff 선별 인라인)와 experimental gate-commit.sh(리뷰 강도)가 쓴다.
 #   harness.conf를 읽은 뒤에 정의해야 harness.conf의 GATE_*_RE가 기본값을 덮어쓴다.
 PRIV_RE=${GATE_PRIV_RE:-'(^|/)(scripts|\.harness|\.githooks|\.claude)/|(^|/)harness\.conf$|(^|/)\.env\.example$|[Aa]uth|[Ss]ecur|[Ll]ogin|[Pp]assword|[Cc]redential|[Pp]ermission|[Jj]wt|[Oo][Aa]uth|[Cc]rypt|[Ss]ession|[Tt]oken'}
 CONTRACT_RE=${GATE_CONTRACT_RE:-'openapi|swagger|\.proto$|\.graphql$|[Ss]chema|[Cc]ontract|/dto/|Dto\.|(Request|Response)\.(java|kt|ts|py)$|(^|/)docs/design|(^|/)AGENTS\.md$'}
@@ -180,11 +180,21 @@ kit_version() { local v=""; [[ -f $HARNESS/VERSION ]] && v=$(head -1 "$HARNESS/V
 #   .env는 Read(...) 규칙에서 .env로 끝나거나 .env* 인 것만 인정한다(.env.example·.env.local만 있는 경우는 빠진 것으로 본다)
 claude_deny_gaps() {
   local files=("$ROOT/.claude/settings.json" "$ROOT/.claude/settings.local.json" "$HOME/.claude/settings.json")
-  grep -qsF '.secrets/' "${files[@]}" || echo "Claude deny 규칙에 시크릿 폴더 없음 → README '보안' 절의 .claude/settings.json"
+  grep -qsF 'harness/secrets/' "${files[@]}" || echo "Claude deny 규칙에 시크릿 폴더(~/.config/harness/secrets/) 없음 → README '보안' 절의 .claude/settings.json"
   grep -qsE 'Read\([^)]*\.env(\*|\))' "${files[@]}" || echo "Claude deny 규칙에 .env 읽기 차단 없음 → .claude/settings.json permissions.deny에 \"Read(**/.env)\" 추가"
   return 0
 }
 
+# log_pass_count <로그>: 흔한 러너의 요약 줄에서 통과 테스트 수를 센다(cargo 합계 · jest/vitest · pytest · unittest). 못 찾으면 빈 출력
+#   JUnit XML이 없을 때 test.sh 한 줄 요약에 쓴다(통과 수를 보려고 로그를 다시 여는 턴을 없앤다).
+log_pass_count() {
+  LC_ALL=C awk '
+    /test result: / { if (match($0, /[0-9]+ passed/)) { c += substr($0, RSTART, RLENGTH) + 0; hc = 1 }; next }
+    match($0, /Tests:?[ \t]+[0-9]+ passed/) { t = substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", t); j = t + 0; hj = 1; next }
+    (/=/ || / in [0-9.]+s/) && match($0, /[0-9]+ passed/) { p = substr($0, RSTART, RLENGTH) + 0; hp = 1; next }
+    /^Ran [0-9]+ tests? / { u = substr($0, 5) + 0; hu = 1 }
+    END { if (hc) print c; else if (hj) print j; else if (hp) print p; else if (hu) print u }' "$1" 2>/dev/null
+}
 # json_str <문자열>: JSON 문자열 리터럴(따옴표 포함)로 출력한다. jq 없이 쓴다.
 json_str() {
   printf '%s' "$1" | awk 'BEGIN { ORS = "" } {
@@ -197,24 +207,34 @@ json_str() {
 # 비밀은 저장소 밖 파일 하나에만 둔다(secret_file). 저장소 안에는 양식 .env.example(키 목록, 비밀 키는 빈 값)만 커밋한다.
 
 repo_name() { basename "$ROOT"; }
-# secret_file: 존재하는 시크릿 파일 경로(우선순위 순). 없으면 기본 위치(../.secrets/<repo>.env)를 돌려준다.
+# 기본 위치는 ~/.config/harness/secrets/<repo>.env — Claude Code deny(`~/` 표기)가 실제로 막는 위치다.
+# 옛 기본 위치 ../.secrets/<repo>.env는 읽기 대체 경로로만 남는다(Claude Code가 deny의 `../` 상대 표기를 적용하지 않음, v4.5.0 실측).
+secret_home_file()   { echo "${XDG_CONFIG_HOME:-$HOME/.config}/harness/secrets/$(repo_name).env"; }
+secret_legacy_file() { echo "$(dirname "$ROOT")/.secrets/$(repo_name).env"; }
+# secret_file: 존재하는 시크릿 파일 경로(우선순위 순). 없으면 기본 위치를 돌려준다.
 secret_file() {
   local c
-  for c in "${HARNESS_SECRET_FILE:-}" "$(dirname "$ROOT")/.secrets/$(repo_name).env" \
-           "${XDG_CONFIG_HOME:-$HOME/.config}/harness/secrets/$(repo_name).env" "$ROOT/.env"; do
+  for c in "${HARNESS_SECRET_FILE:-}" "$(secret_home_file)" "$(secret_legacy_file)" "$ROOT/.env"; do
     [[ -n $c && -f $c ]] && { echo "$c"; return 0; }
   done
-  echo "${HARNESS_SECRET_FILE:-$(dirname "$ROOT")/.secrets/$(repo_name).env}"
+  echo "${HARNESS_SECRET_FILE:-$(secret_home_file)}"
 }
-# secret_target [--home]: 새로 쓸 시크릿 파일 위치(저장소 밖). 기존 외부 파일이 있으면 그 파일.
-secret_target() {
-  local home="${XDG_CONFIG_HOME:-$HOME/.config}/harness/secrets/$(repo_name).env"
-  local sib; sib="$(dirname "$ROOT")/.secrets/$(repo_name).env"
-  if [[ -n ${HARNESS_SECRET_FILE:-} ]]; then echo "$HARNESS_SECRET_FILE"
-  elif [[ ${1:-} == --home ]]; then echo "$home"
-  elif [[ -f $sib ]]; then echo "$sib"
-  elif [[ -f $home ]]; then echo "$home"
-  else echo "$sib"; fi
+# secret_target: 새로 쓸 시크릿 파일 위치(저장소 밖). 옛 위치(../.secrets/)에는 새로 만들지 않는다.
+secret_target() { echo "${HARNESS_SECRET_FILE:-$(secret_home_file)}"; }
+# secret_deny_warnings: 시크릿 파일이 Claude Code deny 범위(~/.config/harness/secrets/) 밖에 있으면 이유와 옮기는 명령을 한 줄씩 출력한다.
+secret_deny_warnings() {
+  local leg home f; leg=$(secret_legacy_file); home=$(secret_home_file); f=$(secret_file)
+  if [[ -f $leg && $f == "$leg" ]]; then
+    echo "시크릿 파일이 ../.secrets/에 있음 — Claude Code deny는 \`../\` 경로를 막지 못한다 → ~/.config/harness/secrets/로 옮긴다: mkdir -p \"$(dirname "$home")\" && chmod 700 \"$(dirname "$home")\" && mv \"$leg\" \"$home\""
+  elif [[ -f $leg ]]; then
+    echo "옛 시크릿 파일 $leg 이 남아 있음(쓰이지 않음, deny도 못 막음) → 값을 옮겼는지 확인하고 지운다"
+  fi
+  case $f in
+    "$ROOT/.env"|"$leg") ;;
+    "$HOME/.config/harness/secrets/"*) ;;
+    *) [[ -f $f ]] && echo "시크릿 파일($f)이 Claude Code deny 범위(~/.config/harness/secrets/) 밖 — 에이전트 Read를 막지 못한다. 기본 위치를 쓰거나 개인 설정(~/.claude/settings.json)에 Read(//<절대 경로>) deny를 추가한다" ;;
+  esac
+  return 0
 }
 # secret_is_external: 시크릿 파일이 저장소 밖(외부 격리)인가
 secret_is_external() { [[ $(secret_file) != "$ROOT/.env" ]]; }
@@ -263,7 +283,7 @@ check_required_secrets() {
   for k in $(secret_keys); do [[ -n $(env_get "$k") ]] || miss="$miss $k"; done
   [[ -z $miss ]] && return 0
   echo "비밀값 누락:$miss" >&2
-  echo "  → $(secret_file) 에 채운다 (scripts/init-secrets.sh 로 양식 생성, 팀은 scripts/pull-secrets.sh)" >&2
+  echo "  → $(secret_file) 에 채운다 (scripts/init-secrets.sh 로 양식 생성)" >&2
   return 1
 }
 # secret_values_to <파일>: 검사용 비밀 값(8자 이상, 양식의 자리표시값과 다른 것)을 "키<TAB>값"으로 쓴다.

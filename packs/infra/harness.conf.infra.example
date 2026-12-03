@@ -16,6 +16,6 @@ VERIFY_CMD="terraform -chdir=infra/envs/dev plan -lock=false -input=false -no-co
 START_CMD=""
 BUILD_CMD=""
 
-# ── 리뷰 강도: IaC 변경을 gate-commit.sh에서 high(권한·보안 변경)로 분류 ──
+# ── (experimental --auto를 쓸 때만) 리뷰 강도: IaC 변경을 gate-commit.sh에서 high(권한·보안 변경)로 분류 ──
 # 기본 패턴 전체를 대체하므로 키트 기본값(scripts/gate-commit.sh의 PRIV_RE)에 IaC 패턴을 덧붙여 적는다.
 GATE_PRIV_RE='(^|/)(scripts|\.harness|\.githooks|\.claude)/|(^|/)harness\.conf$|(^|/)\.env\.example$|[Aa]uth|[Ss]ecur|[Ll]ogin|[Pp]assword|[Cc]redential|[Pp]ermission|[Jj]wt|[Oo][Aa]uth|[Cc]rypt|[Ss]ession|[Tt]oken|\.tf$|\.tfvars$|(^|/)(k8s|charts|helm)/|Dockerfile'

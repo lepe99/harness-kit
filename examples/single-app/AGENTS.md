@@ -13,7 +13,7 @@
 | 진행 상태 | `.harness/NEXT.md` |
 | 리뷰 결과 | `.harness/reviews/` |
 | 스택별 명령 | `harness.conf` |
-| 비밀값 | `../.secrets/booking-api.env` (양식 `.env.example`) — 저장소 밖 |
+| 비밀값 | `~/.config/harness/secrets/booking-api.env` (양식 `.env.example`) — 저장소 밖 |
 | 설계 결정 | `docs/adr/` |
 
 ## 1. 명세 요약
@@ -39,7 +39,7 @@
 
 ## 4. 보안 규칙 (위반은 BLOCKER)
 - 비밀 값을 읽거나 출력하거나 로그·문서·커밋에 남기지 않는다. 시크릿 파일과 `.env`는 열지 않는다. 양식 `.env.example`만 읽는다.
-- 값이 필요한 실행은 `scripts/test.sh --live`·`smoke.sh`·`run-local.sh <명령>`이 그 프로세스에만 넣는다.
+- 값이 필요한 실행은 `scripts/test.sh --live`·`smoke.sh`(packs/app)·`run-local.sh <명령>`이 그 프로세스에만 넣는다.
 - `--no-verify`·`git add -f`·훅 변경으로 우회하지 않는다.
 - 회원 ID는 서버가 인증 정보에서 꺼낸다. 요청 본문·쿼리의 `memberId`를 믿지 않는다.
 - 다른 회원의 예약은 존재 여부도 알리지 않는다(404로 통일).

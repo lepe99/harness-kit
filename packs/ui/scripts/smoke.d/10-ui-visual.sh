@@ -1,4 +1,4 @@
-# UI 시각 증거 시나리오 (packs/ui). smoke.sh 안에서 source된다 — $BASE·$SMOKE_OUT·$OUT·check·FAILS를 쓸 수 있다.
+# UI 시각 증거 시나리오 (packs/ui). smoke.sh 안에서 source된다 — ${BASE}·${SMOKE_OUT}·${OUT}·check·FAILS를 쓸 수 있다.
 # 수집: 페이지마다 데스크톱(1440x900)·모바일(390x844) 스크린샷 desktop-<이름>.png·mobile-<이름>.png,
 #       브라우저 콘솔 오류·페이지 예외·네트워크 5xx 목록 ui-errors.txt (1건이라도 있으면 실패), UI_VIDEO=1이면 녹화 *.webm
 # 설정(harness.conf, 선택):

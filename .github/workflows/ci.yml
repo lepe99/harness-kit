@@ -36,5 +36,11 @@ jobs:
           git --version
           rsync --version | head -1 || true
 
-      - name: Kit smoke test
+      - name: Kit smoke test (core)
         run: /bin/bash tests/smoke-kit.sh
+
+      - name: Packs test
+        run: /bin/bash packs/tests/smoke-packs.sh
+
+      - name: Experimental test
+        run: /bin/bash experimental/tests/smoke-experimental.sh

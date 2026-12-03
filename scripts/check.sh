@@ -38,7 +38,7 @@ stage() {
   sec=$(( $(date +%s) - t0 ))
   { echo "== [$name] $cmd (exit $code, ${sec}초)"; cat "$out"; echo; } >>"$LOG"
   if (( code == 0 )) && head -1 "$out" | grep -q '^SKIP:'; then
-    echo "[$name] PASS (스킵) $(sed -n '1s/^SKIP:[[:space:]]*//p' "$out")"   # scripts/stack-run.sh: 실행한 스택 없음(문서만 변경 등)
+    echo "[$name] PASS (스킵) $(sed -n '1s/^SKIP:[[:space:]]*//p' "$out")"   # packs/monorepo stack-run.sh: 실행한 스택 없음(문서만 변경 등)
   elif (( code == 0 )); then
     echo "[$name] PASS (${sec}초)"
     "$ROOT/scripts/loop-guard.sh" reset "$name" 2>/dev/null || true

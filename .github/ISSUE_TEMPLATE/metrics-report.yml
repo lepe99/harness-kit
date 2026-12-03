@@ -1,12 +1,12 @@
 name: 실측 지표 공유
-description: scripts/metrics.sh --share 출력으로 리뷰어 사용량·의사결정 레이어 실측을 공유합니다
+description: (experimental) scripts/metrics.sh --share 출력으로 리뷰어 사용량·의사결정 레이어 실측을 공유합니다
 title: "[실측] "
 labels: ["metrics"]
 body:
   - type: markdown
     attributes:
       value: |
-        `scripts/metrics.sh --share` 출력만 붙여 주세요. 리뷰 ID·경로·커밋 SHA는 빠지고 환경 한 줄만 붙습니다.
+        `scripts/metrics.sh --share`(키트 `experimental/scripts/`에서 복사) 출력만 붙여 주세요. 리뷰 ID·경로·커밋 SHA는 빠지고 환경 한 줄만 붙습니다.
         **`.harness/metrics/*.jsonl` 원본은 첨부하지 마세요.** 파일 경로·커밋 SHA가 들어 있습니다.
         붙이기 전에 출력을 한 번 눈으로 확인해 주세요.
   - type: dropdown

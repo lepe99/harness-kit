@@ -2,7 +2,7 @@
 # CLI·TUI·라이브러리 런타임 검증 템플릿 (packs/cli). harness.conf: VERIFY_CMD="scripts/verify-cli.sh"
 #   scripts/verify.sh               증거 규약(summary.md·latest)과 함께 실행 — 평소에는 이것을 쓴다
 #   scripts/verify-cli.sh [이름...]  사례 일부만 (verify.sh 인자도 그대로 넘어온다)
-# 사례마다 임시 작업 디렉터리(mktemp -d, 끝나면 자동 삭제)에서 명령을 실행하고 종료 코드·stdout·stderr를 $VERIFY_OUT에 남긴다:
+# 사례마다 임시 작업 디렉터리(mktemp -d, 끝나면 자동 삭제)에서 명령을 실행하고 종료 코드·stdout·stderr를 ${VERIFY_OUT}에 남긴다:
 #   <이름>.exit · <이름>.stdout · <이름>.stderr
 # 기대값: 종료 코드는 사례 정의에, 출력 스냅샷은 tests/cli-snapshots/<이름>.stdout 이 있으면 비교한다(없으면 비교하지 않음).
 #   스냅샷 갱신: UPDATE_SNAPSHOTS=1 scripts/verify-cli.sh  → 결과를 검토한 뒤 커밋한다
@@ -12,7 +12,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SNAP="$ROOT/tests/cli-snapshots"
 if [[ -z ${VERIFY_OUT:-} ]]; then VERIFY_OUT=$(mktemp -d "${TMPDIR:-/tmp}/verify-cli.XXXXXX"); echo "(VERIFY_OUT 없음 → $VERIFY_OUT)"; fi
 
-# ── 사례 정의: "이름|기대 종료 코드|명령" (명령은 임시 작업 디렉터리에서 bash -c 로 실행. $ROOT·$BIN 사용 가능) ──
+# ── 사례 정의: "이름|기대 종료 코드|명령" (명령은 임시 작업 디렉터리에서 bash -c 로 실행. ${ROOT}·${BIN} 사용 가능) ──
 # 프로젝트에 맞게 채운다. 비어 있으면 실패한다(검증 없이 통과하지 않게).
 BIN=${CLI_BIN:-"$ROOT/<빌드 산출물 경로, 예: build/install/app/bin/app 또는 dist/cli.js>"}
 CASES=(

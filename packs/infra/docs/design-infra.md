@@ -29,7 +29,7 @@
 | `<k8s/ 또는 charts/>` | 매니페스트·Helm 차트 |
 | `<Dockerfile·.github/workflows/>` | 이미지·CI |
 
-- 리뷰 강도: `harness.conf`에 `GATE_PRIV_RE`(packs/infra의 `harness.conf.infra.example` 참고)를 넣어 IaC 변경이 `gate-commit.sh`에서 `high`로 분류되게 한다.
+- (키트 experimental `--auto`를 쓸 때만) 리뷰 강도: `harness.conf`에 `GATE_PRIV_RE`(packs/infra의 `harness.conf.infra.example` 참고)를 넣어 IaC 변경이 `gate-commit.sh`에서 `high`로 분류되게 한다.
 
 ## 4. 프로젝트 고유 규칙
 - `<예: 모든 리소스에 owner·env 태그 필수 — checkov 커스텀 정책으로 강제>`

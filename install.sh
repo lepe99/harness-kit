@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # harness-kit 설치기 (bash 3.2 호환). 키트 저장소 자체 파일이라 프로젝트에는 복사되지 않는다.
-#   ./harness-kit/install.sh <대상 프로젝트 경로> [--pack ui|infra|cli]... [--update] [--non-interactive] [--dry-run] [--write-stacks]
+#   ./harness-kit/install.sh <대상 프로젝트 경로> [--pack app|monorepo|cli|ui|infra]... [--update] [--non-interactive] [--dry-run] [--write-stacks]
 #                            [--main <벤더>] [--review <슬롯>] [--orch <이름>]
-#     --pack <이름>       도메인 팩 추가(여러 번 지정 가능): ui | infra | cli
-#     --update            설치된 프로젝트의 키트 소유 파일(scripts/·.githooks/·.harness/HARNESS.md·TROUBLESHOOTING.md·VERSION·기본 템플릿)만 갱신.
+#     --pack <이름>       팩 추가(여러 번 지정 가능): app(웹 서버 스모크 smoke.sh) | monorepo(stack-run.sh) | cli | ui(+app) | infra
+#                         app은 START_CMD를 감지하면, monorepo는 stacks.conf를 만들면 자동으로 함께 설치한다
+#     --update            설치된 프로젝트의 키트 소유 파일(scripts/·.githooks/·.harness/HARNESS.md·TROUBLESHOOTING.md·VERSION·기본 템플릿,
+#                         설치된 팩의 scripts/ — smoke.d/ 제외)만 갱신.
 #                         바뀐 파일은 .harness/.bak/<시각>/<경로>에 백업
 #     --non-interactive   질문하지 않는다. 대상 폴더 밖에는 아무것도 만들지 않는다(CI·자동화용)
 #     --dry-run           대상 폴더와 시크릿 폴더를 바꾸지 않고 할 일만 출력한다
@@ -11,6 +13,7 @@
 #     --main·--review·--orch  개인 설정(.harness/models.local.env)을 scripts/configure.sh로 함께 만든다(--update와는 함께 쓰지 않는다)
 # 지키는 것: 기존 파일(AGENTS.md·harness.conf·.harness/NEXT.md·models.env·.env.example·.claude/settings.json·scripts/smoke.d/)과
 #            기존 Git 훅(core.hooksPath·.git/hooks/)은 덮어쓰거나 끄지 않는다. 여러 번 실행해도 결과가 같다.
+#            키트의 experimental/(Jev·--auto·paseo 등)은 설치하지 않는다 — 필요하면 experimental/README.md대로 직접 복사한다.
 set -uo pipefail
 
 KIT=$(cd "$(dirname "$0")" && pwd -P) || exit 1
@@ -21,11 +24,13 @@ NL='
 TAB=$'\t'
 
 # 프로젝트로 복사하지 않는 키트 루트 항목(키트 안내문·설치기·자체 테스트·CI)
-EXCL_TOP="README.md CHANGELOG.md LICENSE CONTRIBUTING.md install.sh .gitignore packs tests examples guides .github .git"
+EXCL_TOP="README.md CHANGELOG.md LICENSE CONTRIBUTING.md install.sh .gitignore packs experimental tests examples guides .github .git"
 # 키트 폴더에서 스크립트를 돌려 생긴 실행 산출물·개인 파일(키트 .gitignore와 같은 목록). 시크릿·개인 설정이 프로젝트로 넘어가지 않게 복사하지 않는다
 RUNTIME_EX=".env .env.* .harness/models.local.env .harness/metrics .harness/check.log .harness/test.log .harness/smoke .harness/verify .harness/stacks.conf .harness/reviews/.pending .harness/reviews/.logs .harness/reviews/*.md .harness/reviews/done/*.md .harness/.bak reports"
 # 예전 버전에 있다가 없어진 키트 파일 (--update 때 .harness/.bak/<시각>/<경로>로 옮긴다)
-REMOVED_FILES="scripts/neon.sh"
+REMOVED_FILES="scripts/neon.sh scripts/probe.sh .claude/agents/runner.md .claude/agents/researcher.md"
+# v4.5.0에 코어에서 experimental/로 옮긴 파일 (--update는 지우지 않고 안내만 한다 — 쓰고 있을 수 있다)
+MOVED_EXPERIMENTAL="scripts/decide.sh scripts/gate-commit.sh scripts/gate-questions.json scripts/metrics.sh scripts/pull-secrets.sh scripts/orch.d/paseo.sh"
 # .gitignore에 있어야 하는 줄
 IGNORE_LINES='.env
 .env.*
@@ -43,7 +48,8 @@ IGNORE_LINES='.env
 # ── 인자 ──────────────────────────────────────────────────────────
 TARGET=""; PACKS=""; UPDATE=0; NONINT=0; DRY=0; WRITE_STACKS=0; CFG_ARGS=(); CFG_ORCH=0
 add_pack() {
-  case $1 in ui|infra|cli) ;; *) echo "오류: 모르는 팩 '$1' (ui | infra | cli)" >&2; exit 2 ;; esac
+  case $1 in app|monorepo|ui|infra|cli) ;; *) echo "오류: 모르는 팩 '$1' (app | monorepo | cli | ui | infra)" >&2; exit 2 ;; esac
+  [[ $1 == ui ]] && add_pack app   # ui의 smoke.d 시나리오는 app의 smoke.sh가 돌린다
   case " $PACKS " in *" $1 "*) ;; *) PACKS="${PACKS:+$PACKS }$1" ;; esac
 }
 while (( $# )); do
@@ -100,6 +106,11 @@ if (( UPDATE && ! HAD_HARNESS )); then
   echo "알림: 설치 흔적(.harness/HARNESS.md)이 없어 신규 설치처럼 진행한다(기존 파일을 덮어쓰지 않는다)"; UPDATE=0
 fi
 (( UPDATE )) && echo "버전: $(ver_label "$OLD_VER") → $(ver_label "$NEW_VER")"
+# 업데이트: 예전 코어(≤ v4.4)나 팩으로 설치된 smoke.sh·stack-run.sh는 그 팩의 스크립트로 함께 갱신한다
+if (( UPDATE )); then
+  [[ -e $T/scripts/smoke.sh ]] && add_pack app
+  [[ -e $T/scripts/stack-run.sh ]] && add_pack monorepo
+fi
 
 NOTES=""   # 마지막에 모아 보여 줄 안내 (줄바꿈 구분)
 note() { NOTES="$NOTES$*$NL"; }
@@ -196,7 +207,10 @@ if (( ! UPDATE )) && [[ -n $CHANGED ]]; then
   fi
 fi
 (( HAD_CLAUDE_SETTINGS )) && note "기존 .claude/settings.json을 보존했다 → 키트 $KIT/.claude/settings.json 의 permissions.deny 항목을 직접 합친다."
-(( HAD_ENV_EXAMPLE )) && note "기존 .env.example을 보존했다 → 비밀 키는 값을 비운 줄(KEY=)로 적어야 env-check·init-secrets가 인식한다."
+if (( UPDATE )); then
+  moved=""; for f in $MOVED_EXPERIMENTAL; do [[ -e $T/$f ]] && moved="$moved $f"; done
+  [[ -z $moved ]] || note "v4.5.0부터 코어가 아닌 파일(키트 experimental/):${moved} — 업데이트하지 않는다. 쓰지 않으면 지우고, 쓰면 키트 experimental/README.md를 본다."
+fi
 if (( HAD_AGENTS )) && ! grep -q 'HARNESS\.md' "$T/AGENTS.md" 2>/dev/null; then
   note "기존 AGENTS.md를 보존했다 → 키트 양식($KIT/AGENTS.md)의 필요한 절과 'HARNESS.md를 읽는다' 안내를 합친다."
 fi
@@ -204,22 +218,41 @@ if (( HAD_CLAUDE_MD )) && ! grep -q '\.harness/HARNESS\.md' "$T/CLAUDE.md" 2>/de
   note "기존 CLAUDE.md를 보존했다 → 두 줄을 추가해야 하네스 규칙이 로드된다: @AGENTS.md / @.harness/HARNESS.md"
 fi
 
-# ── 3. 선택 팩 ────────────────────────────────────────────────────
-for p in $PACKS; do
+# ── 3. 팩 ────────────────────────────────────────────────────────
+pack_owned() { case $1 in scripts/smoke.d/*) return 1 ;; scripts/*) return 0 ;; esac; return 1; }   # 업데이트 때 갱신하는 팩 파일
+COPIED_PACKS=""
+copy_pack() { # copy_pack <이름> [이유]: 새 파일만 복사. --update면 팩 소유 스크립트를 백업 후 갱신
+  local p=$1 why=${2:-} n=0 f upd=""
+  case " $COPIED_PACKS " in *" $p "*) return 0 ;; esac
+  COPIED_PACKS="${COPIED_PACKS:+$COPIED_PACKS }$p"
+  if (( UPDATE )); then
+    while IFS= read -r f; do
+      pack_owned "$f" && [[ -e $T/$f ]] && ! cmp -s "$KIT/packs/$p/$f" "$T/$f" && upd="$upd$f$NL"
+    done < <( cd "$KIT/packs/$p" && find . -name .DS_Store -prune -o -type f -print | sed 's|^\./||' | LC_ALL=C sort )
+  fi
   if (( DRY )); then
-    n=0; while IFS= read -r f; do [[ -e $T/$f ]] || { echo "  + $f"; n=$((n + 1)); }; done \
+    while IFS= read -r f; do [[ -e $T/$f ]] || { echo "  + $f"; n=$((n + 1)); }; done \
       < <( cd "$KIT/packs/$p" && find . -name .DS_Store -prune -o -type f -print | sed 's|^\./||' | LC_ALL=C sort )
-    echo "[팩 $p] 새로 복사할 파일 ${n}개"
+    [[ -z $upd ]] || printf '%s' "$upd" | sed 's/^/  ~ /'
+    echo "[팩 $p] 새로 복사할 파일 ${n}개${why:+ ($why)}"
   else
+    while IFS= read -r f; do
+      [[ -n $f ]] || continue
+      backup "$f" cp && cp -p "$KIT/packs/$p/$f" "$T/$f" || die "팩 갱신 실패: $f"
+      echo "  ~ $f"
+    done <<<"$upd"
     rsync -a --ignore-existing --exclude .DS_Store "$KIT/packs/$p/" "$T/" || die "팩 복사 실패: $p"
-    echo "[팩 $p] 복사 완료 (기존 파일은 그대로 둠)"
+    echo "[팩 $p] 복사 완료 (기존 파일은 그대로 둠)${why:+ — $why}"
   fi
   case $p in
-    ui)    note "팩 ui: AGENTS.md 0절에 docs/design-system.md 경로를 추가하고, Playwright 설치를 확인한다(npx playwright install)." ;;
-    infra) note "팩 infra: docs/design-infra.md를 확인한다(1차 경계 = read-only 자격증명). .claude/settings.infra.example.json을 검토한다." ;;
-    cli)   note "팩 cli: harness.conf.cli.example을 참고해 harness.conf의 VERIFY_CMD를 설정한다." ;;
+    app)      note "팩 app: START_CMD·HEALTH_PATH(harness.conf)를 확인하고 scripts/verify.sh(→ smoke.sh)로 기동 스모크를 돌린다. 시나리오는 scripts/smoke.d/에 추가한다." ;;
+    monorepo) note "팩 monorepo: .harness/stacks.conf(<디렉터리>|<lint|arch|test>|<명령>)를 확인한다. README \"멀티 스택\"." ;;
+    ui)       note "팩 ui: AGENTS.md 0절에 docs/design-system.md 경로를 추가하고, Playwright 설치를 확인한다(npx playwright install)." ;;
+    infra)    note "팩 infra: docs/design-infra.md를 확인한다(1차 경계 = read-only 자격증명). .claude/settings.infra.example.json을 검토한다." ;;
+    cli)      note "팩 cli: harness.conf.cli.example을 참고해 harness.conf의 VERIFY_CMD를 설정한다." ;;
   esac
-done
+}
+for p in $PACKS; do copy_pack "$p"; done
 
 # ── 5. 스택 감지 (계획만 세우고, 4·5단계에서 적용) ─────────────────
 # detect_dir <디렉터리>: D_STACK·D_TEST·D_REPORTS·D_LINT·D_BUILD·D_START·D_NOTE를 채운다. 감지 못 하면 1
@@ -284,7 +317,7 @@ detect_dir() {
     has_any "$d" .golangci.yml .golangci.yaml .golangci.toml .golangci.json && D_LINT="golangci-lint run"
   elif has_any "$d" Cargo.toml; then
     D_STACK=Rust; D_TEST="cargo test"
-    command -v cargo-clippy >/dev/null && D_LINT="cargo clippy --all-targets -- -D warnings"
+    command -v cargo-clippy >/dev/null && D_LINT="cargo clippy --all-targets"   # -D warnings는 넣지 않는다(저장소 CI보다 엄격하면 첫 검사부터 FAIL)
     D_NOTE="cargo test는 JUnit 리포트를 만들지 않아 test.sh가 로그에서 실패 줄을 찾는다"
   elif has_tf "$d"; then
     D_STACK=Terraform; D_TEST="terraform validate"; D_LINT="tflint"
@@ -345,9 +378,10 @@ elif (( n_sub >= 2 )); then
   if (( do_write )); then
     mkdir -p "$T/.harness" && printf '%s' "$STACKS_TXT" >"$T/.harness/stacks.conf" || die ".harness/stacks.conf 쓰기 실패"
     CONF_PLAN="$ST_CONF"; echo "  → .harness/stacks.conf 생성, harness.conf 연결"
+    copy_pack monorepo "stacks.conf 연결"
     note "모노레포: 자동 감지한 .harness/stacks.conf를 확인한다(빠진 스택·lint 명령 추가). README \"멀티 스택\"."
   else
-    note "모노레포: 위 예시로 .harness/stacks.conf를 만들고 harness.conf를 연결한다(--write-stacks로 자동 생성 가능, README \"멀티 스택\")."
+    note "모노레포: 위 예시로 .harness/stacks.conf를 만들고 harness.conf를 연결한다(--write-stacks로 자동 생성, 또는 --pack monorepo 뒤 직접 작성. README \"멀티 스택\")."
   fi
   NEED_REPORTS=1
 elif detect_dir "$T"; then
@@ -359,6 +393,7 @@ elif detect_dir "$T"; then
   done
   [[ -z $D_NOTE ]] || echo "  참고: $D_NOTE"
   [[ $D_TEST == *reports/* ]] && NEED_REPORTS=1
+  [[ -n $D_START ]] && copy_pack app "START_CMD 감지"
   echo "  감지 결과가 틀리면 harness.conf를 고친 뒤 scripts/check.sh를 실행한다"
 else
   echo "[스택] 감지한 스택 없음 — harness.conf는 빈 템플릿 그대로 (check.sh: PASS / 미설정: LINT·ARCH·TEST)"
@@ -393,6 +428,11 @@ else
   [[ -s $GI && -n $(tail -c1 "$GI") ]] && echo >>"$GI"   # 마지막 줄 개행 보정
   printf '%s\n' "$missing" >>"$GI" || die ".gitignore 쓰기 실패"
   echo "[.gitignore] $(printf '%s\n' "$missing" | grep -c .)줄 추가"
+fi
+
+if (( ! DRY )) && git -C "$T" rev-parse --is-inside-work-tree >/dev/null 2>&1 && [[ -f $T/.claude/settings.json ]] \
+   && git -C "$T" check-ignore -q --no-index .claude/settings.json; then
+  note ".gitignore가 .claude/settings.json을 제외한다 — 시크릿 deny 규칙이 커밋되지 않아 팀·리뷰어와 공유되지 않는다 → .gitignore에 !.claude/settings.json 을 추가한다."
 fi
 
 # ── 6. Git 훅 연결 (기존 훅 보호) ──────────────────────────────────
@@ -446,11 +486,13 @@ secret_info() {
            ROOT=$2; HARNESS="$2/.harness"; ENV_SCHEMA="$2/.env.example"
            printf "%s\t%s\n" "$(secret_target)" "$(secret_keys | tr "\n" " ")"' _ "$KIT" "$T"
 }
+secret_warn() { bash -c 'source "$1/scripts/lib.sh" >/dev/null 2>&1 || exit 0; ROOT=$2; secret_deny_warnings' _ "$KIT" "$T"; }
 if [[ -f $T/.env.example ]]; then
   IFS=$TAB read -r starget skeys < <(secret_info) || true   # 경로를 앞에 둔다(탭은 IFS 공백이라 빈 첫 칸이 사라진다)
   skeys=${skeys:-}; skeys=${skeys% }; starget=${starget:-}
   if [[ -z $skeys ]]; then
-    :   # 필수 시크릿 없음
+    (( HAD_ENV_EXAMPLE )) && grep -qiE '^[[:space:]]*(export[[:space:]]+)?[A-Za-z0-9_]*(KEY|SECRET|TOKEN|PASS|PWD|CREDENTIAL|AUTH|PRIVATE)[A-Za-z0-9_]*[[:space:]]*=' "$T/.env.example" \
+      && note "기존 .env.example에 비밀로 보이는 키가 있지만 값이 채워져 있어 비밀로 인식하지 못했다 → 비밀 키는 값을 비운 줄(KEY=)로 적어야 env-check·init-secrets가 인식한다."
   elif [[ -f $starget ]]; then
     echo "[시크릿] 시크릿 파일 있음: $starget (빠진 키는 scripts/init-secrets.sh가 덧붙인다)"
   elif (( INTERACTIVE )); then
@@ -465,31 +507,24 @@ if [[ -f $T/.env.example ]]; then
     note "시크릿 파일 양식 만들기: scripts/init-secrets.sh  (→ $starget)"
   fi
 fi
+while IFS= read -r m; do [[ -n $m ]] && note "$m"; done < <(secret_warn)   # 옛 위치(../.secrets/) 등 deny 범위 밖
 (( KIT_INSIDE )) && note "키트가 프로젝트 안($KIT)에 있다. 설치 완료 뒤 이 폴더를 지우거나 .gitignore에 추가한다(프로젝트에 커밋되지 않게)."
 
-# 마무리 순서: ① 교차 리뷰 CLI 확인(출력 캡처) ② 필요할 때만 개인 설정 질문 ③ paseo 안내(아직 안 쓸 때만) ④ 확인할 것·다음 할 일
+# 마무리 순서: ① 교차 리뷰 CLI 확인(출력 캡처) ② 필요할 때만 개인 설정 질문 ③ 확인할 것·다음 할 일
 if (( ! DRY )) && [[ -x $T/scripts/doctor.sh ]]; then
   echo; DOC_OUT=$(cd "$T" && scripts/doctor.sh --cli 2>/dev/null) || true   # 없으면 models.local.env 예시를 보여 준다
   printf '%s\n' "$DOC_OUT"
   ask_cfg=0
   if (( INTERACTIVE && ! UPDATE )) && [[ ! -f $T/.harness/models.local.env && -x $T/scripts/configure.sh ]]; then
     [[ $DOC_OUT == *"[WARN]"* ]] && ask_cfg=1          # 기본 리뷰어 CLI가 없는 등
-    command -v paseo >/dev/null && ask_cfg=1
   fi
   if (( ask_cfg )); then
-    printf '\n지금 메인·리뷰어·오케스트레이터 설정을 맞출까요? [y/N] '; read -r ans || ans=""
+    printf '\n지금 메인·리뷰어 설정을 맞출까요? [y/N] '; read -r ans || ans=""
     case $ans in
       y|Y|yes|YES) echo; ( cd "$T" && scripts/configure.sh ) || echo "  configure.sh 실패 — 나중에 scripts/configure.sh로 다시 한다" ;;
-      *) note "모델·오케스트레이터 개인 설정: scripts/configure.sh (현재 값: scripts/configure.sh --show)" ;;
+      *) note "모델 개인 설정: scripts/configure.sh (현재 값: scripts/configure.sh --show)" ;;
     esac
   fi
-fi
-# 실효 ORCH_BACKEND(개인 설정 > 팀 설정). --orch를 직접 준 경우(dry-run 포함)는 안내하지 않는다
-models_get() { local f v=""; for f in "$T/.harness/models.env" "$T/.harness/models.local.env"; do
-  [[ -f $f ]] && v=$(awk -v k="$1" '$0 ~ "^[[:space:]]*(export[[:space:]]+)?" k "[[:space:]]*=" { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); gsub(/["\047]/, "", v); sub(/[[:space:]]+#.*$/, "", v); sub(/[[:space:]]+$/, "", v); f = 1 } END { if (f) print v }' "$f" | tail -1)
-  [[ -n $v ]] && echo "$v"; done | tail -1; }
-if command -v paseo >/dev/null && (( ! CFG_ORCH )) && [[ $(models_get ORCH_BACKEND) != paseo ]]; then
-  note "paseo가 감지되었습니다. 쓰려면 scripts/configure.sh --orch paseo (README \"고급 옵션\")"
 fi
 if [[ -n $NOTES ]]; then echo; echo "확인할 것:"; printf '%s' "$NOTES" | sed 's/^/  · /'; fi
 echo
@@ -501,5 +536,5 @@ else
   echo "  1. AGENTS.md의 <...> 자리를 채운다 (명세·구조 규칙·보안 규칙) — 에이전트에게 맡기는 프롬프트는 README \"설치 후 초기 세팅\""
   echo "  2. harness.conf를 확인하고 scripts/check.sh를 실행한다 (전체 상태: scripts/doctor.sh)"
   echo "  3. 비밀 값이 필요하면 .env.example에 KEY= 를 추가 → scripts/init-secrets.sh → 값 입력 → scripts/env-check.sh"
-  echo "  4. 메인·리뷰어 벤더나 오케스트레이터를 바꾸려면 scripts/configure.sh (문제가 생기면 .harness/TROUBLESHOOTING.md)"
+  echo "  4. 메인·리뷰어 벤더를 바꾸려면 scripts/configure.sh (문제가 생기면 .harness/TROUBLESHOOTING.md)"
 fi

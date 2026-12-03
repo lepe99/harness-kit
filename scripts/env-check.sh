@@ -31,10 +31,11 @@ if [[ -f $SF ]]; then
     warn "시크릿이 저장소 안 .env에 있음(단기 프로젝트 호환) → scripts/init-secrets.sh 로 저장소 밖으로 옮기는 것을 권장"
   fi
 elif [[ -n $(secret_keys) ]]; then
-  warn "시크릿 파일 없음 → scripts/init-secrets.sh (팀: scripts/pull-secrets.sh) — 기본 위치 $SF"
+  warn "시크릿 파일 없음 → scripts/init-secrets.sh — 기본 위치 $SF"
 else
   echo "OK  필수 시크릿 없음(.env.example에 빈 값 키가 없다) — 시크릿 파일 불필요"
 fi
+while IFS= read -r m; do [[ -n $m ]] && warn "$m"; done < <(secret_deny_warnings)   # ../.secrets/ 등 deny 범위 밖
 
 # 3) 양식(.env.example) 대조
 if [[ -f $ENV_SCHEMA ]]; then
