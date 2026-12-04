@@ -15,6 +15,15 @@ PROMO_RE='^[[:space:]]*([-*]|[0-9]+\.)?[[:space:]]*[*_]*\[(BLOCKER|MAJOR|MINOR)\
 VERDICT_RE='^[[:space:]>*_-]*판정[[:space:]*_]*:'
 BANG=0   # !!(확인 필요)를 하나라도 출력했으면 끝에 문제 해결 가이드 경로를 덧붙인다
 flag() { echo "!! $*"; BANG=1; }
+# cause <ID>: 실패한 외부 에이전트 로그(.logs/<ID>.log, cli 백엔드)에서 원인으로 보이는 마지막 줄 하나를 보여 준다. 맞는 줄이 없으면 아무것도 출력하지 않는다
+CAUSE_RE='429|RESOURCE_EXHAUSTED|[Qq]uota|[Rr]ate.?limit|[Uu]sage limit|[Nn]ot logged in|[Ll]ogin required|[Uu]nauthori[sz]ed|401|403|auto-denied|[Pp]ermission denied|conflicts with|[Uu]nknown (option|argument|flag)|unrecognized|[Ee]rror:'
+cause() {
+  local log="$REVIEWS/.logs/$1.log" line
+  [[ -f $log ]] || return 0
+  # RETRY는 같은 로그에 이어 쓰므로 마지막 실행 구간(마지막 "== <시각>" 머리줄 뒤)만 본다
+  line=$(awk '/^== [0-9]/{n=0; delete b; next} {b[++n]=$0} END{for(i=1;i<=n;i++) print b[i]}' "$log" | grep -E "$CAUSE_RE" | tail -1 | tr -d '\r' | sed -E 's/^[[:space:]]+//' | cut -c1-160 || true)
+  [[ -z $line ]] || echo "   원인(로그 .harness/reviews/.logs/$1.log): $line"
+}
 
 field() { [[ -f $PENDING ]] || return 0; awk -F'\t' -v id="$1" -v n="$2" '$1==id{v=$n} END{print v}' "$PENDING"; }
 forget() { # forget <ID>: worktree 정리 + .pending에서 제거
@@ -96,8 +105,8 @@ while IFS=$'\037' read -r id start wt agent _range_sha; do
     st=$(orch_state "${agent:-}")
     case $st in
       perm)  flag "$id: 권한 승인 대기 중 — $ORCH_NAME 에서 확인(사용자에게 알린다)" ;;
-      ended) flag "$id: 에이전트가 끝났는데 결과 파일 없음 — RETRY=1로 한 번만 재실행, 또 실패하면 --drop" ;;
-      gone)  flag "$id: 에이전트를 찾을 수 없음 — RETRY=1로 재실행하거나 --drop" ;;
+      ended) flag "$id: 에이전트가 끝났는데 결과 파일 없음 — RETRY=1로 한 번만 재실행, 또 실패하면 --drop"; cause "$id" ;;
+      gone)  flag "$id: 에이전트를 찾을 수 없음 — RETRY=1로 재실행하거나 --drop"; cause "$id" ;;
       *)     if (( min >= STALE_MIN )); then flag "$id: ${min}분째 미도착($st) — $ORCH_NAME 에서 확인 후 RETRY=1 또는 --drop"
              else echo ".. $id: 진행 중 (${min}분)"; fi ;;
     esac
@@ -109,7 +118,7 @@ while IFS=$'\037' read -r id start wt agent _range_sha; do
     st=$(orch_state "${agent:-}")
     head1=$(grep -m1 -vE '^[[:space:]]*$' "$f" | cut -c1-100 || true)
     case $st in
-      ended|gone) flag "$id: 에이전트가 끝났는데 판정 줄이 없음(오류·한도 초과일 수 있음: \"$head1\") — 원인을 해결한 뒤 --drop $id, 새 ID로 다시 띄운다" ;;
+      ended|gone) flag "$id: 에이전트가 끝났는데 판정 줄이 없음(오류·한도 초과일 수 있음: \"$head1\") — 원인을 해결한 뒤 --drop $id, 새 ID로 다시 띄운다"; cause "$id" ;;
       *) if (( min >= STALE_MIN )); then flag "$id: ${min}분째 판정 줄 없음($st) — $ORCH_NAME 에서 확인 후 --drop $id, 새 ID로 다시 띄운다"
          else echo ".. $id: 작성 중 (${min}분)"; fi ;;
     esac

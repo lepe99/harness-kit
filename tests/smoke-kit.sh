@@ -57,6 +57,12 @@ t_meta() {
   bytes=$(cat "$KIT/AGENTS.md" "$KIT/.harness/HARNESS.md" | wc -c | tr -d ' ')
   check "상시 로드 문서 ≤ 125줄 — 키트 템플릿 상한 (현재 $lines)" test "$lines" -le 125
   check "상시 로드 문서 ≤ 12,000바이트 — 키트 템플릿 상한 (현재 $bytes)" test "$bytes" -le 12000
+  # 외부 에이전트 템플릿은 리뷰·태스크마다 매번 전송된다: v4.5.0 크기 + 약 10%. 올리려면 CHANGELOG에 사유를 적는다(CONTRIBUTING 1절)
+  local t cap
+  for t in review:3750 task:1160 audit:1880; do
+    cap=${t#*:}; t=${t%%:*}; bytes=$(wc -c <"$KIT/.harness/templates/$t.md" | tr -d ' ')
+    check "templates/$t.md ≤ ${cap}바이트 (현재 ${bytes})" test "$bytes" -le "$cap"
+  done
 
   # 개인·사내 흔적 (패턴을 조각으로 만들어 이 파일 자신이 걸리지 않게 하고, tests/는 검색에서 뺀다)
   local pat="(^|[^[:alnum:]_])G""MS|ss""afy|gemini-4-n""eon|gemini-3\\.8|harness-kit-[a-z0-9-]+\\.md|하네스""백업|RETRO""SPECTIVE|/Us""ers/"
@@ -501,6 +507,17 @@ EOF
   check_not "cli: 판정 줄 없는 응답은 결과 파일로 저장하지 않음" test -e "$p/.harness/reviews/T4.md"
   out=$(cd "$p" && PATH="$P2" scripts/review-status.sh 2>&1)
   has "review-status.sh: 결과 없음 → !! 재시도 안내" "$out" "!! T4: 에이전트가 끝났는데 결과 파일 없음"
+  has "review-status.sh: !! 줄에 로그의 실패 원인 1줄" "$out" "원인(로그 .harness/reviews/.logs/T4.log): usage limit reached"
+  # 마찰 로그에 기록된 실패 유형(할당량 429 · 미로그인 · agy effort 충돌)과 RETRY 뒤 구간 한정
+  local l="$p/.harness/reviews/.logs/T4.log" c
+  for c in "RESOURCE_EXHAUSTED 429 Individual quota reached" "Not logged in · Please run /login" "--model gemini-x-medium conflicts with --effort=low"; do
+    printf '== 2026-12-04 10:00:00 retry\n%s\n' "$c" >>"$l"
+    out=$(cd "$p" && PATH="$P2" scripts/review-status.sh 2>&1)
+    has "review-status.sh: 실패 원인 표시 — ${c:0:20}" "$out" "$c"
+  done
+  printf '== 2026-12-04 10:05:00 retry\n그냥 출력\n' >>"$l"
+  out=$(cd "$p" && PATH="$P2" scripts/review-status.sh 2>&1)
+  lacks "review-status.sh: 마지막 실행 구간에 원인 줄 없으면 표시 안 함(이전 실행 오류 제외)" "$out" "원인(로그"
   # 다른 백엔드에서 판정 줄 없는 파일이 남은 경우를 흉내: 끝난 작업(T4)에 판정 없는 결과 파일을 둔다
   echo "usage limit reached" >"$p/.harness/reviews/T4.md"
   out=$(cd "$p" && PATH="$P2" scripts/review-status.sh 2>&1)
