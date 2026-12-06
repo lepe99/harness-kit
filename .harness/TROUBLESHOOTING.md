@@ -48,6 +48,8 @@
 |---|---|
 | `cli: 지원하지 않는 프로바이더` | 슬롯을 `claude/…`·`codex/…`·`antigravity/<model>`로: `scripts/configure.sh --review antigravity/default:medium` |
 | `antigravity(agy) 리뷰어는 jq가 필요함` | 사용자에게 `jq` 설치를 요청하거나 다른 벤더 리뷰어로 바꾼다(`scripts/configure.sh --review codex/default:medium` 등) |
+| `리뷰 생략: 같은 범위(…)를 이미 리뷰 중이거나 끝냄 — ID <ID>` | 정상(자동 리뷰가 이미 띄움). 메시지의 ID로 `review-status.sh`·`--done <ID>`를 쓴다. 정말 다시 리뷰하려면 `RETRY=1` |
+| `[harness] 자동 리뷰를 띄우지 못함` (커밋 직후) | 커밋은 끝났다. 원인(CLI 인증·설정)을 고친 뒤 `scripts/dispatch.sh review <ID> HEAD~1..HEAD`로 직접 띄운다 |
 | `<ID> 는 이미 진행 중` | 결과가 안 오면 `RETRY=1 scripts/dispatch.sh …`로 한 번만 다시 띄운다 |
 | `결과가 이미 있음` | 다른 ID(예: `T03b`)를 쓴다 |
 | `범위에 변경이 없음`·`커밋을 찾을 수 없음` | 커밋한 뒤 실행한다. 단일 커밋은 `HEAD~1..HEAD`(또는 `<커밋>~1..<커밋>`) 형식으로 준다 |

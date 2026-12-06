@@ -154,17 +154,16 @@ mkdir <새_프로젝트> && cd <새_프로젝트> && git init
 ```
 커밋할 때는 `.githooks/pre-commit`이 `.env`·키 패턴·실제 시크릿 값 유출을 자동으로 차단합니다.
 
-**3. 비동기 교차 리뷰** — 커밋 직후 리뷰를 띄우고 **기다리지 않은 채** 다음 태스크로 넘어갑니다. 다음 태스크가 끝난 뒤에만 요약을 확인합니다.
+**3. 비동기 교차 리뷰** — 코드 커밋 직후 `.githooks/post-commit`이 리뷰를 자동으로 띄우고(ID `R-<커밋>`), 에이전트는 **기다리지 않은 채** 다음 태스크로 넘어갑니다. 다음 태스크가 끝난 뒤에만 요약을 확인합니다.
 ```bash
-scripts/dispatch.sh review T01 HEAD~1..HEAD "AGENTS.md 4절"
 scripts/review-status.sh
 ```
 ```text
-== T01 — 판정: FIX_REQUIRED (승격 후보 1)
+== R-3f2a1c9 — 판정: FIX_REQUIRED (승격 후보 1)
    - [BLOCKER] src/order/OrderController.java:18 — controller에서 repository 직접 호출 — ... [PROMOTE-TO-LINT] ...
-.. T02: 진행 중 (1분)
+.. R-8b04e7d: 진행 중 (1분)
 ```
-- **`BLOCKER`**: 즉시 수정 커밋(`T01fix`) → 재리뷰 → `review-status.sh --done T01`으로 마감합니다.
+- **`BLOCKER`**: 즉시 수정 커밋 → (자동 재리뷰) → `review-status.sh --done R-3f2a1c9`으로 마감합니다.
 - **`MAJOR`**: 다음 확인 전에 수정하거나 `.harness/NEXT.md` 보류에 적어 둡니다. **`MINOR`**는 최종 감사까지 모아 둡니다.
 - **`(승격 후보 N)`**: 태스크 5개마다 `LESSON`으로 모아 린트·경계 규칙으로 승격합니다. 태스크 3~4개마다(또는 150k 토큰 초과 시) `NEXT.md` "현재 상태"를 갱신하고 `/compact`로 컨텍스트를 정리합니다.
 
@@ -224,6 +223,7 @@ scripts/dispatch.sh review PR-order main..HEAD
 - **오류 우선 추출**(`check`·`test`·`verify`·`smoke` 공통): ① 오류 줄 → ② `파일:줄` 위치 줄 → ③ 경고 줄 순으로 15줄을 채워 원래 순서대로 보여 줍니다. 경고가 많아도 실제 오류가 밀려나지 않고, javac `symbol:`·Rust 패닉 메시지 같은 설명 줄은 오류 줄 아래에 붙입니다(예전 방식은 `CHECK_ERR_RE`·`FAIL_RE`로 지정).
 - **반복 실패 루프 브레이커**(`loop-guard.sh`): 같은 원인의 실패가 **3회 연속**되면 `[loop-guard]` 한 줄이 붙습니다(2회는 TDD 정상 흐름이라 알리지 않음, `LOOP_GUARD_THRESHOLD`). 단계별로 집계하며 경로·줄 번호·숫자를 정규화한 서명만 저장합니다.
 - **검사 게이트 훅**(`scripts/stop-gate.sh`): `check.sh`가 통과한 뒤 코드가 바뀐 채 세션을 끝내려 하면 **한 번** 막고 `check.sh` 실행을 요구합니다(커밋은 요구하지 않음). Claude Code·Codex·agy의 프로젝트 훅(`.claude/settings.json`·`.codex/hooks.json`·`.agents/hooks.json`)이 부르며, 문서(`*.md`)·`.harness/`만 바꾼 경우는 막지 않습니다. 리뷰어·작업자(`dispatch.sh`)는 막지 않고, 내부 오류 때는 통과시키고 `.harness/.gate/error.log`에 남깁니다(`doctor.sh`가 경고). agy 메인에는 세션 시작 때 `.harness/HARNESS.md`를 넣어 줍니다(agy는 `AGENTS.md`만 자동으로 읽음). **Codex 메인은 프로젝트를 신뢰하고 `/hooks`에서 한 번 승인해야 동작합니다.**
+- **자동 리뷰 훅(`.githooks/post-commit`)**: 코드 커밋 직후 `dispatch.sh review R-<커밋> HEAD~1..HEAD`를 백그라운드로 띄웁니다(메인이 리뷰 요청을 잊어도 돈다). 문서·`.harness/`만 바꾼 커밋, 첫·머지 커밋, rebase 중, 리뷰어 CLI가 없을 때는 생략합니다. 같은 범위를 다시 요청하면 `dispatch.sh`가 생략하고 기존 ID를 알려 줍니다(`RETRY=1`이면 다시 띄움). 끄기: `harness.conf`의 `AUTO_REVIEW=0`, 한 번만: `HARNESS_NO_AUTO_REVIEW=1 git commit …`.
 - **커밋 훅(`.githooks/pre-commit`)**: 비밀 파일·키 패턴·시크릿 실제 값을 fail-closed로 차단합니다. `MD_ALLOW_RE` 밖의 새 `.md`는 경고만 내고, `PRECOMMIT_LINT=1`이면 `check.sh --lint` 실패 시 커밋을 차단합니다. 커스텀 규칙을 추가할 때는 오류 메시지에 **금지 이유 + 대안**을 함께 적으세요.
 
 ## 런타임 검증
@@ -264,7 +264,8 @@ Lauren Tan의 Poteto Pyramid를 참고해, 반복 실수는 문서 문장 대신
 ```bash
 scripts/configure.sh --main codex --review claude/default:medium   # .harness/models.local.env에 기록
 ```
-- `ROLE_REVIEW`가 `MAIN_VENDOR`와 같은 벤더이면 `ROLE_REVIEW_FALLBACK`으로 자동 전환됩니다(`configure.sh --show`에서 실제 슬롯 확인).
+- `ROLE_REVIEW`가 `MAIN_VENDOR`와 같은 벤더이면 `ROLE_REVIEW_FALLBACK`으로 자동 전환됩니다(대체 슬롯 CLI가 설치돼 있을 때만, `configure.sh --show`에서 실제 슬롯 확인).
+- **CLI가 하나뿐이면** 같은 벤더로 비동기 리뷰를 쓸 수 있습니다(교차 검증 아님·같은 구독 한도 공유): `scripts/configure.sh --review claude/default:medium …` — [프리셋 ⑦](./guides/custom-models-orch.md)
 - 300줄·32KB를 넘는 diff는 핵심 파일만 선별해 첨부합니다. 리뷰어 사용량 원자료는 `.harness/metrics/reviewer-usage.jsonl`에 쌓입니다.
 - **조합별 프리셋·FAQ·튜닝 변수·새 어댑터 만들기**: [`guides/custom-models-orch.md`](./guides/custom-models-orch.md) (스캐폴드는 [`experimental/`](./experimental/README.md))
 

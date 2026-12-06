@@ -34,7 +34,7 @@ load_conf() {
 #   (샌드박스 밖·시크릿 주입 경로에서 도는 명령이라 `START_CMD='...' scripts/verify.sh` 같은 임의 명령 실행을 막는다.
 #    harness.conf에 그 줄이 없어도 환경변수 값이 남지 않게 먼저 지운다)
 unset VERIFY_CMD START_CMD BUILD_CMD LIVE_TEST_CMD
-load_conf "$ROOT/harness.conf" "TEST_CMD TEST_REPORTS LINT_CMD ARCH_CHECK_CMD HEALTH_PATH SMOKE_PORT BOOT_TIMEOUT"
+load_conf "$ROOT/harness.conf" "TEST_CMD TEST_REPORTS LINT_CMD ARCH_CHECK_CMD HEALTH_PATH SMOKE_PORT BOOT_TIMEOUT AUTO_REVIEW"
 
 # 경로 분류 (grep -E). dispatch.sh(대형 diff 선별 인라인)와 experimental gate-commit.sh(리뷰 강도)가 쓴다.
 #   harness.conf를 읽은 뒤에 정의해야 harness.conf의 GATE_*_RE가 기본값을 덮어쓴다.
@@ -172,6 +172,13 @@ slot_vendor() {
 }
 # slot_cli <슬롯>: 그 슬롯을 띄우는 cli 어댑터 명령 이름(claude | codex | agy | <provider>)
 slot_cli() { case ${1%%/*} in claude|anthropic) echo claude ;; codex|openai) echo codex ;; antigravity|agy) echo agy ;; *) echo "${1%%/*}" ;; esac; }
+# effective_review_slot <메인> <ROLE_REVIEW> <ROLE_REVIEW_FALLBACK> [ORCH_BACKEND]: 실제로 쓰일 리뷰 슬롯(dispatch·doctor·configure 공통).
+#   리뷰어가 메인과 같은 벤더면 대체 슬롯(다른 벤더)으로 바꾼다. 단, cli 어댑터에서 대체 슬롯 CLI가 없으면 바꾸지 않는다(단일 벤더 리뷰)
+effective_review_slot() {
+  local main=$1 rv=$2 fb=${3:-} orch=${4:-cli}
+  if [[ $(slot_vendor "$rv") == "$main" && -n $fb && $(slot_vendor "$fb") != "$main" ]] \
+     && { [[ $orch != cli ]] || command -v "$(slot_cli "$fb")" >/dev/null 2>&1; }; then echo "$fb"; else echo "$rv"; fi
+}
 
 # kit_version: 설치된 키트 버전(.harness/VERSION 첫 줄). 없으면 unknown
 kit_version() { local v=""; [[ -f $HARNESS/VERSION ]] && v=$(head -1 "$HARNESS/VERSION" | tr -d '[:space:]'); echo "${v:-unknown}"; }

@@ -345,8 +345,11 @@ t_configure() {
   out=$(cd "$p" && scripts/configure.sh --show 2>&1); eq "configure --show: exit 0" "$?" "0"
   has "configure --show: models.env 기본값과 출처" "$out" "codex/default:medium"
   has "configure --show: 실효 교차 리뷰 슬롯" "$out" "실제 교차 리뷰 슬롯: codex/default:medium"
-  out=$(cd "$p" && MAIN_VENDOR=codex scripts/configure.sh --show 2>&1)
-  has "configure --show: 같은 벤더면 FALLBACK 사용 표시" "$out" "실제 교차 리뷰 슬롯: claude/default:medium (ROLE_REVIEW가 메인"
+  mkdir -p "$TMP/cfg-fc"; printf '#!/bin/sh\nexit 0\n' >"$TMP/cfg-fc/claude"; chmod +x "$TMP/cfg-fc/claude"; path_without "$TMP/cfg-nc" claude
+  out=$(cd "$p" && PATH="$TMP/cfg-fc:$TMP/cfg-nc" MAIN_VENDOR=codex scripts/configure.sh --show 2>&1)
+  has "configure --show: 같은 벤더 + 대체 CLI 있음 → FALLBACK 사용 표시" "$out" "실제 교차 리뷰 슬롯: claude/default:medium (ROLE_REVIEW가 메인"
+  out=$(cd "$p" && PATH="$TMP/cfg-nc" MAIN_VENDOR=codex scripts/configure.sh --show 2>&1)
+  has "configure --show: 대체 CLI(claude) 없음 → 같은 벤더 유지" "$out" "실제 교차 리뷰 슬롯: codex/default:medium (codex, 메인 codex)"
   has "configure --show: 환경변수 출처" "$out" "(환경변수)"
   # dry-run: 0변경
   out=$(cd "$p" && scripts/configure.sh --dry-run --main codex --review claude/default:medium 2>&1); eq "configure --dry-run: exit 0" "$?" "0"
@@ -380,7 +383,7 @@ t_configure() {
   out=$(cd "$p" && scripts/configure.sh --review claude/default:minimal --no-doctor 2>&1)
   has "configure: claude minimal thinking 경고" "$out" "minimal thinking 미지원"
   out=$(cd "$p" && scripts/configure.sh --main claude --review claude/default:medium --no-doctor 2>&1)
-  has "configure: 같은 벤더 리뷰 경고" "$out" "교차 검증이 아님"
+  has "configure: 같은 벤더 리뷰 안내" "$out" "교차 검증은 아니며 같은 구독 한도를 공유"
   # 환경변수 우선 경고는 cli가 아닌 어댑터에서도 출력되어야 한다(cli 조기 반환 회귀)
   out=$(cd "$p" && ROLE_REVIEW="codex/default" scripts/configure.sh --orch myorch --review codex/default:high --no-doctor 2>&1)
   has "configure: 사용자 어댑터에서도 환경변수 우선 경고" "$out" "환경변수 ROLE_REVIEW 가 설정돼 있어"
@@ -452,6 +455,7 @@ t_gates() {
 }
 
 t_orch_cli() {
+  local RETRY=1; export RETRY   # 같은 범위(HEAD~1..HEAD)를 ID만 바꿔 여러 번 리뷰한다(같은 범위 중복 생략 우회)
   local p out argv="$TMP/argv"
   p=$(new_proj orch); install_kit "$p" >/dev/null 2>&1; commit_all "$p"
   # 더미 벤더 CLI: 받은 인자를 기록하고 판정이 든 최종 응답을 낸다
@@ -797,6 +801,7 @@ EOF
 }
 
 t_dispatch_inline() {
+  local RETRY=1; export RETRY   # 같은 범위(HEAD~1..HEAD)를 ID만 바꿔 여러 번 리뷰한다(같은 범위 중복 생략 우회)
   local p out i a b
   p=$(new_proj inline); install_kit "$p" >/dev/null 2>&1
   mkdir -p "$p/src/main" "$p/tests" "$p/docs"
@@ -864,6 +869,7 @@ t_dispatch_inline() {
 }
 
 t_review_metrics() {
+  local RETRY=1; export RETRY   # 같은 범위(HEAD~1..HEAD)를 ID만 바꿔 여러 번 리뷰한다(같은 범위 중복 생략 우회)
   local p out i u d="$TMP/fakemetrics"
   if ! command -v jq >/dev/null; then echo "  skip review_metrics (jq 없음)"; return 0; fi
   mkdir -p "$d"
@@ -945,6 +951,7 @@ EOF
 }
 
 t_antigravity() {
+  local RETRY=1; export RETRY   # 같은 범위(HEAD~1..HEAD)를 ID만 바꿔 여러 번 리뷰한다(같은 범위 중복 생략 우회)
   local p out i u d="$TMP/fakeagy" argv="$TMP/agy-argv" stdin_copy="$TMP/agy-stdin"
   if ! command -v jq >/dev/null; then echo "  skip antigravity (jq 없음)"; return 0; fi
   mkdir -p "$d"
@@ -1165,5 +1172,89 @@ t_stop_gate() {
   has "doctor.sh: 게이트 미연결(agy)" "$(cd "$p" && scripts/doctor.sh 2>&1)" "검사 게이트 미연결: agy(.agents/hooks.json)"
 }
 
+t_post_commit() {
+  # .githooks/post-commit 자동 리뷰(F-30). 가짜 codex만 있는 PATH에서 돈다(실제 CLI를 부르지 않는다)
+  local p q out sha sha2 d="$TMP/fakepc" t0 base="$TMP/pc-noclis"
+  path_without "$base" claude codex agy gemini
+  mkdir -p "$d"; cat >"$d/codex" <<'EOF2'
+#!/usr/bin/env bash
+out=""; prev=""; for a in "$@"; do [[ $prev == --output-last-message ]] && out=$a; prev=$a; done
+cat >/dev/null; [[ -n $out ]] && printf '# 결과\n판정: PASS\n' >"$out"; exit 0
+EOF2
+  chmod +x "$d/codex"
+  p=$(new_proj postc); printf 'x = 1\n' >"$p/a.py"; install_kit "$p" >/dev/null 2>&1; commit_all "$p" init
+  pc() { (cd "$p" && env -u HARNESS_NO_AUTO_REVIEW PATH="$d:$base" "$@" 2>&1); }
+  check "post-commit: 키트 훅 설치(실행 권한)" test -x "$p/.githooks/post-commit"
+  printf 'x = 2\n' >"$p/a.py"; t0=$(date +%s)
+  out=$(pc git commit -qam code); eq "post-commit: 커밋 exit 0" "$?" "0"
+  check "post-commit: 3초 안에 끝남(백그라운드 리뷰)" test $(( $(date +%s) - t0 )) -le 3
+  sha=$(git -C "$p" rev-parse --short HEAD)
+  has "post-commit: 코드 커밋 → 자동 리뷰 시작" "$out" "자동 리뷰 시작: R-$sha"
+  check "post-commit: 리뷰 결과 도착" wait_file "$p/.harness/reviews/R-$sha.md"
+  # 같은 범위 수동 요청 → 생략하고 실제 ID를 알려 준다 / RETRY=1이면 띄운다
+  out=$(pc scripts/dispatch.sh review T01 HEAD~1..HEAD); eq "같은 범위 수동 요청: exit 0" "$?" "0"
+  has "같은 범위 수동 요청 → 생략" "$out" "리뷰 생략: 같은 범위"
+  has "생략 메시지에 실제 ID" "$out" "ID R-$sha"
+  check_not "생략: T01 대기 항목 없음" grep -q '^T01' "$p/.harness/reviews/.pending"
+  out=$(pc env RETRY=1 scripts/dispatch.sh review T02 HEAD~1..HEAD); has "RETRY=1 → 같은 범위라도 리뷰" "$out" "review 시작: T02"
+  check "RETRY=1: 결과 도착" wait_file "$p/.harness/reviews/T02.md"
+  pc scripts/review-status.sh --done "R-$sha" >/dev/null; pc scripts/review-status.sh --done T02 >/dev/null
+  out=$(pc scripts/dispatch.sh review T03 HEAD~1..HEAD); has "--done 뒤에도 같은 범위 생략(reviews.jsonl)" "$out" "리뷰 생략: 같은 범위"
+  # 생략 사례(모두 exit 0, 리뷰 없음)
+  printf '# doc\n' >"$p/NOTES.md"; git -C "$p" add NOTES.md
+  out=$(pc git commit -qm docs); eq "문서만 커밋: exit 0" "$?" "0"; lacks "문서만 커밋 → 자동 리뷰 없음" "$out" "자동 리뷰"
+  cp "$p/harness.conf" "$TMP/pc-conf"; conf_add "$p" 'AUTO_REVIEW=0'
+  printf 'x = 3\n' >"$p/a.py"; out=$(pc git commit -qam off); lacks "AUTO_REVIEW=0 → 생략" "$out" "자동 리뷰"
+  cp "$TMP/pc-conf" "$p/harness.conf"
+  printf 'x = 4\n' >"$p/a.py"; out=$(pc env HARNESS_NO_AUTO_REVIEW=1 git commit -qam once); lacks "HARNESS_NO_AUTO_REVIEW=1 → 생략" "$out" "자동 리뷰"
+  printf 'x = 5\n' >"$p/a.py"; out=$(pc env HARNESS_ROLE=worker git commit -qam role); lacks "HARNESS_ROLE → 생략" "$out" "자동 리뷰"
+  printf 'x = 6\n' >"$p/a.py"; out=$(cd "$p" && env -u HARNESS_NO_AUTO_REVIEW PATH="$base" git commit -qam nocli 2>&1)
+  eq "리뷰어 CLI 미설치: exit 0" "$?" "0"; eq "리뷰어 CLI 미설치 → 조용히 생략" "$out" ""
+  mkdir -p "$p/.git/rebase-merge"; printf 'x = 7\n' >"$p/a.py"; out=$(pc git commit -qam rebasing); rm -rf "$p/.git/rebase-merge"
+  lacks "rebase 진행 중 → 생략" "$out" "자동 리뷰"
+  git -C "$p" checkout -q -b side; printf 'y = 1\n' >"$p/b.py"; git -C "$p" add b.py; HARNESS_NO_AUTO_REVIEW=1 git -C "$p" commit -qm side
+  git -C "$p" checkout -q -; printf 'x = 8\n' >"$p/a.py"; HARNESS_NO_AUTO_REVIEW=1 git -C "$p" commit -qam main8
+  out=$(pc git merge -q --no-ff -m merge side); lacks "머지 커밋 → 생략" "$out" "자동 리뷰"
+  q=$(new_proj postc-first); install_kit "$q" >/dev/null 2>&1; git -C "$q" add -A
+  out=$(cd "$q" && env -u HARNESS_NO_AUTO_REVIEW PATH="$d:$base" git commit -qm first 2>&1); eq "첫 커밋: exit 0" "$?" "0"; lacks "첫 커밋 → 생략" "$out" "자동 리뷰"
+  # dispatch 실패 → 경고 한 줄, 커밋은 성공
+  printf 'ORCH_BACKEND="nope"\n' >>"$p/.harness/models.local.env"
+  printf 'x = 9\n' >"$p/a.py"; out=$(pc git commit -qam fail); eq "dispatch 실패해도 커밋 exit 0" "$?" "0"
+  has "dispatch 실패 → 경고" "$out" "자동 리뷰를 띄우지 못함"
+  sed -i.bak '/ORCH_BACKEND="nope"/d' "$p/.harness/models.local.env"; rm -f "$p/.harness/models.local.env.bak"
+  has "doctor.sh: 자동 리뷰 상태 표시" "$(cd "$p" && PATH="$d:$base" scripts/doctor.sh 2>&1)" "post-commit 자동 리뷰=on"
+}
+
+t_single_vendor() {
+  # 단일 벤더 비동기 리뷰(F-31): 대체 슬롯 CLI가 없으면 같은 벤더로 리뷰한다
+  local p out base="$TMP/sv-noclis" fc="$TMP/sv-claude" fx="$TMP/sv-codex" lf
+  path_without "$base" claude codex agy gemini
+  mkdir -p "$fc" "$fx"
+  printf '#!/bin/sh\n[ "$1" = --version ] && { echo "9.9.9 (fake)"; exit 0; }\ncat >/dev/null; printf "# 결과\\n판정: PASS\\n"\n' >"$fc/claude"
+  printf '#!/bin/sh\n[ "$1" = --version ] && { echo "codex 9.9.9"; exit 0; }\nout=""; prev=""; for a in "$@"; do [ "$prev" = --output-last-message ] && out=$a; prev=$a; done\ncat >/dev/null; [ -n "$out" ] && printf "# 결과\\n판정: PASS\\n" >"$out"; exit 0\n' >"$fx/codex"
+  chmod +x "$fc/claude" "$fx/codex"
+  p=$(new_proj single); printf 'x = 1\n' >"$p/a.py"; install_kit "$p" >/dev/null 2>&1; commit_all "$p" init
+  printf 'x = 2\n' >"$p/a.py"; commit_all "$p" change
+  es() { (cd "$p" && PATH="$1" bash -c 'source scripts/lib.sh; effective_review_slot codex codex/default claude/default:medium cli'); }
+  eq "실효 슬롯: 대체 CLI(claude) 없음 → 같은 벤더 유지" "$(es "$fx:$base")" "codex/default"
+  eq "실효 슬롯: 대체 CLI 있음 → 대체 슬롯" "$(es "$fc:$fx:$base")" "claude/default:medium"
+  out=$(cd "$p" && PATH="$fx:$base" MAIN_VENDOR=codex ROLE_REVIEW=codex/default ROLE_REVIEW_FALLBACK=claude/default:medium scripts/dispatch.sh review S1 HEAD~1..HEAD 2>&1)
+  has "dispatch: codex만 설치 → 미설치 claude로 바꾸지 않음(단일 벤더 알림)" "$out" "단일 벤더 비동기 리뷰(codex/default"
+  check "dispatch: 단일 벤더 리뷰 결과 도착" wait_file "$p/.harness/reviews/S1.md"
+  lf="$p/.harness/models.local.env"; rm -f "$lf"
+  out=$(cd "$p" && PATH="$fc:$base" scripts/configure.sh --main claude --review claude/default:medium --audit claude/default:high --task claude/default:medium --fast claude/default:low --no-doctor 2>&1)   # doctor가 안내하는 단일 벤더 명령
+  has_line "configure: 같은 벤더 리뷰 → ROLE_REVIEW_FALLBACK 비움" "$lf" 'ROLE_REVIEW_FALLBACK=""'
+  has "configure: 한도 공유 안내" "$out" "같은 구독 한도를 공유"
+  out=$(cd "$p" && PATH="$fc:$base" scripts/doctor.sh --cli 2>&1)
+  has "doctor: CLI 1종(claude)·같은 벤더 리뷰 → INFO" "$out" "[INFO] 단일 벤더 비동기 리뷰: claude"
+  lacks "doctor: 단일 벤더면 리뷰어 WARN 없음" "$out" "[WARN]"
+  rm -f "$lf"
+  out=$(cd "$p" && PATH="$fc:$base" scripts/doctor.sh --cli 2>&1)
+  has "doctor: 기본 리뷰어(codex) 미설치 → WARN" "$out" "교차 리뷰 CLI 'codex'가 없음"
+  has "doctor: claude만 설치 → 단일 벤더 설정 명령 안내" "$out" "scripts/configure.sh --review claude/default:medium"
+  out=$(cd "$p" && PATH="$fc:$fx:$base" ROLE_REVIEW=claude/default ROLE_REVIEW_FALLBACK="" scripts/doctor.sh --cli 2>&1)
+  has "doctor: 다른 벤더 CLI가 있는데 같은 벤더 리뷰 → 교차 리뷰 권장" "$out" "설치된 다른 벤더(codex)로 교차 리뷰 권장"
+}
+
 # ── 실행 ───────────────────────────────────────────────────────
-run_groups t_meta t_stop_gate t_install_empty t_install_stacks t_install_packs t_install_update t_install_hooks t_install_guard t_configure t_gates t_orch_cli t_examples t_doctor t_secrets_location t_extract_errors t_loop_guard t_dispatch_inline t_review_metrics t_antigravity
+run_groups t_meta t_stop_gate t_post_commit t_single_vendor t_install_empty t_install_stacks t_install_packs t_install_update t_install_hooks t_install_guard t_configure t_gates t_orch_cli t_examples t_doctor t_secrets_location t_extract_errors t_loop_guard t_dispatch_inline t_review_metrics t_antigravity

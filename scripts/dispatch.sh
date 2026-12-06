@@ -138,13 +138,12 @@ esac
 [[ -n $COMMIT ]] || COMMIT=HEAD
 [[ -n $SLOT ]] || die_guide "역할 슬롯이 비어 있음 (.harness/models.env 확인)"
 
-# 교차 모델 검증: 리뷰어가 메인과 같은 벤더면 대체 슬롯으로
-if [[ $MODE == review && $(slot_vendor "$SLOT") == "$MAIN_VENDOR" ]]; then
-  fb=${ROLE_REVIEW_FALLBACK:-}
-  if [[ -n $fb && $(slot_vendor "$fb") != "$MAIN_VENDOR" ]]; then
-    echo "알림: 메인($MAIN_VENDOR)과 같은 벤더라 리뷰어를 ROLE_REVIEW_FALLBACK으로 바꿈" >&2; SLOT=$fb
-  else
-    echo "경고: 리뷰어가 메인($MAIN_VENDOR)과 같은 벤더 — 교차 검증이 아님. models.local.env의 ROLE_REVIEW(_FALLBACK)를 바꿀 것" >&2
+# 교차 모델 검증: 리뷰어가 메인과 같은 벤더면 대체 슬롯으로(대체 CLI가 없으면 같은 벤더로 — lib.sh effective_review_slot)
+if [[ $MODE == review ]]; then
+  eff=$(effective_review_slot "$MAIN_VENDOR" "$SLOT" "${ROLE_REVIEW_FALLBACK:-}" "$ORCH_BACKEND")
+  if [[ $eff != "$SLOT" ]]; then echo "알림: 메인($MAIN_VENDOR)과 같은 벤더라 리뷰어를 ROLE_REVIEW_FALLBACK으로 바꿈" >&2; SLOT=$eff
+  elif [[ $(slot_vendor "$SLOT") == "$MAIN_VENDOR" ]]; then
+    echo "알림: 단일 벤더 비동기 리뷰($SLOT, 메인 ${MAIN_VENDOR}와 같은 벤더·한도 공유 — 다른 벤더 CLI를 설치하면 교차 검증)" >&2
   fi
 fi
 
@@ -184,6 +183,12 @@ if [[ $MODE == review ]]; then
     HARNESS_REVIEW_ID=$ID "$ROOT/scripts/gate-commit.sh" "$RANGE" >/dev/null 2>&1 || true
   fi
   RANGE_SHA="$(git rev-parse --short "${base:-HEAD}^{commit}")..$(git rev-parse --short "$COMMIT^{commit}")"
+  # 같은 범위를 이미 리뷰 중이거나 끝냈으면 다시 띄우지 않는다(post-commit 자동 리뷰 뒤 수동 요청 등). RETRY=1이면 띄운다
+  if [[ ${RETRY:-} != 1 && ${DRY_RUN:-} != 1 ]]; then
+    prev=$(awk -F'\t' -v r="$RANGE_SHA" '$5 == r { print $1; exit }' "$PENDING" 2>/dev/null || true)
+    [[ -n $prev ]] || prev=$({ grep -F "\"range_sha\":\"$RANGE_SHA\"" "$HARNESS/metrics/reviews.jsonl" 2>/dev/null || true; } | tail -1 | sed -nE 's/.*"id":"([^"]*)".*/\1/p')
+    if [[ -n $prev ]]; then echo "리뷰 생략: 같은 범위($RANGE_SHA)를 이미 리뷰 중이거나 끝냄 — ID $prev → scripts/review-status.sh(처리 뒤 --done $prev)"; exit 0; fi
+  fi
 
   changed=$(git diff --numstat "$RANGE" | awk '{ if ($1 != "-") a += $1; if ($2 != "-") d += $2 } END { print a + d + 0 }')
   # 작은 diff는 thinking을 낮춘다(명시 지정·자동 라우팅 결과가 없을 때만)

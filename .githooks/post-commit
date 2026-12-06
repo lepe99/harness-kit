@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# 커밋 직후 자동 비동기 리뷰 (벤더 중립: 메인이 리뷰 요청을 잊어도 코드 커밋마다 한 번 돈다). 커밋은 이미 끝났으므로 늘 exit 0.
+#   ID R-<커밋 SHA>로 scripts/dispatch.sh review <ID> HEAD~1..HEAD 를 백그라운드로 띄운다(같은 범위가 이미 있으면 dispatch.sh가 생략).
+# 생략: HARNESS_NO_AUTO_REVIEW=1(1회) · harness.conf AUTO_REVIEW=0 · 리뷰어·작업자 안(HARNESS_ROLE) · 첫 커밋·머지 커밋
+#       · rebase·cherry-pick·revert·merge 진행 중 · 문서(*.md 등)·.harness/만 바꾼 커밋 · 리뷰어 CLI 미설치(cli 어댑터)
+# 설치: git config core.hooksPath .githooks (pre-commit과 같은 폴더)
+[[ ${HARNESS_NO_AUTO_REVIEW:-0} == 1 || -n ${HARNESS_ROLE:-} ]] && exit 0
+unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX   # 훅이 받은 Git 환경(부분 커밋의 임시 인덱스 등)이 리뷰 worktree 생성에 새지 않게
+top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+[[ -x $top/scripts/dispatch.sh ]] || exit 0
+source "$top/scripts/lib.sh" >/dev/null 2>&1 || exit 0
+[[ ${AUTO_REVIEW:-1} == 0 ]] && exit 0
+git rev-parse -q --verify 'HEAD~1^{commit}' >/dev/null || exit 0   # 첫 커밋
+git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null && exit 0   # 머지 커밋
+gd=$(git rev-parse --git-dir 2>/dev/null) || exit 0
+for f in rebase-merge rebase-apply CHERRY_PICK_HEAD REVERT_HEAD MERGE_HEAD; do [[ -e $gd/$f ]] && exit 0; done
+code=$(git -c core.quotePath=false diff-tree --no-commit-id --name-only -r HEAD 2>/dev/null | grep -vE "$DOC_RE" | grep -vE '^\.harness/' | head -1)
+[[ -n $code ]] || exit 0   # 문서·하네스 메타만 바꾼 커밋(HARNESS.md 2절과 같은 기준)
+load_models >/dev/null 2>&1 || exit 0
+slot=$(effective_review_slot "$MAIN_VENDOR" "${ROLE_REVIEW:-}" "${ROLE_REVIEW_FALLBACK:-}" "$ORCH_BACKEND")
+[[ -n $slot ]] || exit 0
+[[ $ORCH_BACKEND != cli ]] || command -v "$(slot_cli "$slot")" >/dev/null 2>&1 || exit 0   # 리뷰어 CLI 없음 → 조용히 생략
+id="R-$(git rev-parse --short HEAD)"
+if out=$("$top/scripts/dispatch.sh" review "$id" HEAD~1..HEAD "AGENTS.md 4절" 2>&1); then
+  case $out in
+    *"리뷰 생략"*) printf '%s\n' "$out" | grep -m1 '리뷰 생략' ;;
+    *) echo "[harness] 자동 리뷰 시작: $id → 태스크 사이에 scripts/review-status.sh 확인 (dispatch.sh를 다시 부르지 않는다)" ;;
+  esac
+else
+  echo "[harness] 자동 리뷰를 띄우지 못함($id): $(printf '%s\n' "$out" | grep -m1 '오류' | cut -c1-200) — scripts/dispatch.sh review로 직접 실행" >&2
+fi
+exit 0

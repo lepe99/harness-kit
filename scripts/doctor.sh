@@ -39,7 +39,7 @@ cli_version() {
 }
 
 check_cli() {
-  local installed="" c rv fb eff effv effc slot name missing=""
+  local installed="" c rv fb eff effv effc slot name missing="" alt="" nocli=0
   for c in claude codex agy; do command -v "$c" >/dev/null && installed="$installed $c"; done   # agy = Antigravity CLI
   installed=${installed# }
   if [[ $ORCH_BACKEND != cli ]]; then   # paseo 등 experimental 어댑터(experimental/README.md)
@@ -55,13 +55,17 @@ check_cli() {
     for c in $installed; do vers="${vers:+$vers · }$c $(cli_version "$c")"; done
     info "CLI 버전: $vers"
   fi
-  # 리뷰 슬롯: 메인과 같은 벤더면 대체 슬롯으로 바뀐다(dispatch.sh)
-  rv=${ROLE_REVIEW:-}; fb=${ROLE_REVIEW_FALLBACK:-}; eff=$rv
-  [[ $(slot_vendor "$rv") == "$MAIN_VENDOR" && -n $fb ]] && eff=$fb
-  effv=$(slot_vendor "$eff"); effc=$(slot_cli "$eff")
-  if [[ $effv == "$MAIN_VENDOR" ]]; then warn "리뷰어가 메인과 같은 벤더($effv) — 교차 검증이 아님"
-  elif command -v "$effc" >/dev/null; then ok "교차 리뷰: $effv ($effc, 메인 ${MAIN_VENDOR}와 다른 벤더)"
-  else warn "교차 리뷰 CLI '$effc'가 없음 — dispatch.sh review가 실패한다"; fi
+  # 리뷰 슬롯: 메인과 같은 벤더면 대체 슬롯으로 바뀐다(대체 CLI가 없으면 같은 벤더 — lib.sh effective_review_slot)
+  rv=${ROLE_REVIEW:-}; fb=${ROLE_REVIEW_FALLBACK:-}
+  eff=$(effective_review_slot "$MAIN_VENDOR" "$rv" "$fb" cli); effv=$(slot_vendor "$eff"); effc=$(slot_cli "$eff")
+  for c in $installed; do   # 설치된 CLI 중 메인과 다른 벤더(슬롯 provider 이름)
+    [[ $c == agy ]] && c=antigravity
+    [[ $(slot_vendor "$c/default") != "$MAIN_VENDOR" ]] && { alt=$c; break; }
+  done
+  if ! command -v "$effc" >/dev/null; then warn "교차 리뷰 CLI '$effc'가 없음 — dispatch.sh review가 실패한다"; nocli=1
+  elif [[ $effv != "$MAIN_VENDOR" ]]; then ok "교차 리뷰: $effv ($effc, 메인 ${MAIN_VENDOR}와 다른 벤더)"
+  elif [[ -n $alt ]]; then warn "리뷰어가 메인과 같은 벤더($effv) — 설치된 다른 벤더($alt)로 교차 리뷰 권장: scripts/configure.sh --review $alt/default:medium"
+  else info "단일 벤더 비동기 리뷰: $effv ($effc, 교차 검증 아님·같은 구독 한도 공유 — 다른 벤더 CLI를 추가하면 교차 리뷰 가능)"; fi
   for slot in ROLE_AUDIT ROLE_TASK ROLE_FAST; do
     [[ -n ${!slot:-} ]] || continue
     name=$(slot_cli "${!slot}")
@@ -69,17 +73,15 @@ check_cli() {
   done
   [[ -z $missing ]] || warn "CLI가 없는 슬롯:$missing"
   # 고칠 방법: 설치된 CLI 중 메인과 다른 벤더로 슬롯을 바꾸는 예시
-  if [[ -n $missing || ( $effv != "$MAIN_VENDOR" && -z "$(command -v "$effc" 2>/dev/null || true)" ) ]]; then
-    local alt=""
-    for c in $installed; do
-      [[ $c == agy ]] && c=antigravity   # 슬롯 provider 이름
-      [[ $(slot_vendor "$c/default") != "$MAIN_VENDOR" ]] && { alt=$c; break; }
-    done
+  if [[ -n $missing ]] || (( nocli )); then
     if [[ -n $alt ]]; then
       echo "       → .harness/models.local.env 예시 (설치된 $alt 사용):"
       echo "         ROLE_REVIEW=\"$alt/default:medium\"  ROLE_AUDIT=\"$alt/default:high\"  ROLE_TASK=\"$alt/default:medium\"  ROLE_FAST=\"$alt/default:low\""
+    elif command -v "$(slot_cli "$MAIN_VENDOR/default")" >/dev/null; then
+      echo "       → 단일 벤더 비동기 리뷰로 쓰려면(같은 구독 한도 공유): scripts/configure.sh --review $MAIN_VENDOR/default:medium --audit $MAIN_VENDOR/default:high --task $MAIN_VENDOR/default:medium --fast $MAIN_VENDOR/default:low"
+      echo "         (메인과 다른 벤더 CLI를 설치하면 교차 리뷰가 된다)"
     else
-      echo "       → 메인($MAIN_VENDOR)과 다른 벤더 CLI(claude·codex·agy 중 하나)를 설치해야 교차 리뷰를 쓸 수 있다. 쓰지 않으면 dispatch.sh만 생략한다"
+      echo "       → 메인($MAIN_VENDOR)과 다른 벤더 CLI(claude·codex·agy 중 하나)를 설치해야 교차 리뷰를 쓸 수 있다"
     fi
   fi
 }
@@ -125,12 +127,17 @@ fi
 # 3. Git 훅
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   hp=$(git config --get core.hooksPath || true)
-  if [[ $hp == .githooks ]]; then ok "pre-commit 훅 연결됨 (core.hooksPath=.githooks)"
+  ar=on; [[ ${AUTO_REVIEW:-1} == 0 ]] && ar=off
+  if [[ $hp == .githooks ]]; then ok "pre-commit 훅 연결됨 (core.hooksPath=.githooks) · post-commit 자동 리뷰=$ar"
   elif [[ -n $hp && -f $hp/pre-commit ]] && grep -q '\.githooks/pre-commit' "$hp/pre-commit"; then ok "pre-commit 훅: $hp/pre-commit에서 키트 검사를 호출"
   else
     gh=$(git rev-parse --git-path hooks/pre-commit 2>/dev/null || true)
     if [[ -n $gh && -f $gh ]] && grep -q '\.githooks/pre-commit' "$gh"; then ok "pre-commit 훅: 기존 훅에서 키트 검사를 호출"
     else warn "pre-commit 훅이 키트 검사(.githooks/pre-commit)를 부르지 않음 → git config core.hooksPath .githooks 또는 기존 훅 끝에 '.githooks/pre-commit || exit 1'"; fi
+  fi
+  if [[ $hp != .githooks && $ar == on ]]; then
+    pc=$hp/post-commit; [[ -n $hp ]] || pc=$(git rev-parse --git-path hooks/post-commit 2>/dev/null || true)
+    grep -qs '\.githooks/post-commit' "$pc" || info "자동 리뷰(post-commit) 미연결 — 기존 post-commit 훅에 '.githooks/post-commit || true'를 추가하면 코드 커밋마다 리뷰가 자동으로 돈다"
   fi
 else
   warn "Git 저장소가 아님 — git init 후 git config core.hooksPath .githooks"

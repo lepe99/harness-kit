@@ -31,6 +31,7 @@ for v in TEST_CMD TEST_REPORTS LINT_CMD ARCH_CHECK_CMD VERIFY_CMD START_CMD BUIL
   unset "$v"
 done
 
+export HARNESS_NO_AUTO_REVIEW=1   # 커밋마다 post-commit 자동 리뷰가 실제 CLI를 띄우지 않게(post-commit 테스트만 끈다)
 echo "bash: $(bash --version | head -1)"
 echo "kit:  $KIT"
 

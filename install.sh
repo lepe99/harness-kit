@@ -94,6 +94,7 @@ had() { if [[ -e $T/$1 ]]; then echo 1; else echo 0; fi; }
 HAD_CONF=$(had harness.conf)
 HAD_CLAUDE_SETTINGS=$(had .claude/settings.json)
 HAD_CODEX_HOOKS=$(had .codex/hooks.json)
+HAD_POST_COMMIT=$(had .githooks/post-commit)
 HAD_AGY_HOOKS=$(had .agents/hooks.json)
 HAD_ENV_EXAMPLE=$(had .env.example)
 HAD_AGENTS=$(had AGENTS.md)
@@ -217,6 +218,7 @@ if (( HAD_CLAUDE_SETTINGS )); then
 fi
 (( HAD_CODEX_HOOKS )) && ! gate_hooked codex .codex/hooks.json && note "기존 .codex/hooks.json을 보존했다 → 키트 $KIT/.codex/hooks.json 의 hooks(SessionStart·Stop)를 합친다."
 (( HAD_AGY_HOOKS )) && ! gate_hooked agy .agents/hooks.json && note "기존 .agents/hooks.json을 보존했다 → 키트 $KIT/.agents/hooks.json 의 SessionStart·Stop을 합친다."
+(( UPDATE && ! HAD_POST_COMMIT )) && note "v4.6.0부터 코드 커밋 직후 교차 리뷰가 자동으로 돈다(.githooks/post-commit, ID R-<커밋>). 끄려면 harness.conf에 AUTO_REVIEW=0, 한 번만 끄려면 HARNESS_NO_AUTO_REVIEW=1 git commit …"
 if (( UPDATE )); then
   moved=""; for f in $MOVED_EXPERIMENTAL; do [[ -e $T/$f ]] && moved="$moved $f"; done
   [[ -z $moved ]] || note "v4.5.0부터 코어가 아닌 파일(키트 experimental/):${moved} — 업데이트하지 않는다. 쓰지 않으면 지우고, 쓰면 키트 experimental/README.md를 본다."
@@ -479,10 +481,10 @@ if (( IS_GIT )); then
     echo "[훅] 이미 연결됨 (core.hooksPath=.githooks)"
   elif [[ -n $cur ]]; then
     echo "[훅] 기존 core.hooksPath=$cur 를 유지한다 (바꾸지 않음)"
-    note "기존 훅 폴더($cur)의 pre-commit 끝에 한 줄을 추가해 키트 검사를 함께 돌린다:  .githooks/pre-commit || exit 1"
+    note "기존 훅 폴더($cur)의 pre-commit 끝에 한 줄을 추가해 키트 검사를 함께 돌린다:  .githooks/pre-commit || exit 1 (자동 리뷰는 post-commit에:  .githooks/post-commit || true)"
   elif [[ -n $existing ]]; then
     echo "[훅] .git/hooks에 기존 훅이 있다(${existing# }) — core.hooksPath를 바꾸지 않는다"
-    note "기존 훅(pre-commit 프레임워크·lefthook·수동 훅)에서 키트 검사를 호출하도록 통합한다. 예) 기존 pre-commit 끝에:  .githooks/pre-commit || exit 1"
+    note "기존 훅(pre-commit 프레임워크·lefthook·수동 훅)에서 키트 검사를 호출하도록 통합한다. 예) 기존 pre-commit 끝에:  .githooks/pre-commit || exit 1 · post-commit에:  .githooks/post-commit || true (자동 리뷰)"
   elif (( DRY )); then
     echo "[훅] 설정 예정: git config core.hooksPath .githooks"
   else

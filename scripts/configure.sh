@@ -83,9 +83,6 @@ eff_of() {
   local v; v=$(printf '%s' "$CHANGES" | awk -F'\t' -v k="$1" '$1 == k { v = $2; f = 1 } END { if (f) print v }')
   if [[ -n $v ]]; then printf '%s' "$v"; else cur_of "$1"; fi
 }
-review_effective() { # review_effective <메인> <리뷰> <대체>: 실제로 쓰일 리뷰 슬롯(dispatch.sh와 같은 규칙)
-  if [[ $(slot_vendor "$2") == "$1" && -n $3 ]]; then echo "$3"; else echo "$2"; fi
-}
 installed_clis() { local c out=""; for c in claude codex agy; do command -v "$c" >/dev/null && out="$out $c"; done; echo "${out# }"; }
 
 # ── 검증·정규화 ───────────────────────────────────────────────────
@@ -150,10 +147,10 @@ warn_slots() {
   main=$(eff_of MAIN_VENDOR); orch=$(eff_of ORCH_BACKEND)
   rv=$(eff_of ROLE_REVIEW); fb=$(eff_of ROLE_REVIEW_FALLBACK)
   if [[ -n $rv && $(slot_vendor "$rv") == "$main" ]]; then
-    if [[ -n $fb && $(slot_vendor "$fb") != "$main" ]]; then
-      echo "경고: ROLE_REVIEW($rv)가 메인($main)과 같은 벤더 — 리뷰는 ROLE_REVIEW_FALLBACK($fb)으로 돈다. 교차 검증이 아님 — 다른 벤더 슬롯 권장"
+    if [[ $(effective_review_slot "$main" "$rv" "$fb" "$orch") != "$rv" ]]; then
+      echo "경고: ROLE_REVIEW($rv)가 메인($main)과 같은 벤더 — 리뷰는 ROLE_REVIEW_FALLBACK($fb)으로 돈다"
     else
-      echo "경고: ROLE_REVIEW($rv)가 메인($main)과 같은 벤더 — 교차 검증이 아님 — 다른 벤더 슬롯 권장"
+      echo "참고: 리뷰어가 메인($main)과 같은 벤더다 — 교차 검증은 아니며 같은 구독 한도를 공유한다(격리된 읽기 전용 비동기 리뷰는 동작)"
     fi
   fi
   if [[ $orch == cli ]]; then   # thinking 지원 범위는 cli 어댑터(scripts/orch.d/cli.sh) 기준
@@ -178,7 +175,7 @@ do_show() {
     printf '  %-21s %-28s (%s)\n' "$k" "$(cur_of "$k")" "$(src_of "$k")"
   done
   main=$(cur_of MAIN_VENDOR); rv=$(cur_of ROLE_REVIEW); fb=$(cur_of ROLE_REVIEW_FALLBACK)
-  eff=$(review_effective "$main" "$rv" "$fb")
+  eff=$(effective_review_slot "$main" "$rv" "$fb" "$(cur_of ORCH_BACKEND)")
   if [[ -z $eff ]]; then
     echo "  → 실제 교차 리뷰 슬롯: 없음 (메인 ${main})"
   elif [[ $eff != "$rv" ]]; then
@@ -196,6 +193,9 @@ NOTE_AFTER=""
 do_apply() {
   local tmp
   normalize_changes
+  # 메인과 같은 벤더를 리뷰어로 직접 고르면 팀 models.env의 대체 슬롯이 그 선택을 덮어쓰지 않게 비운다(단일 벤더 리뷰)
+  printf '%s' "$CHANGES" | grep -q "^ROLE_REVIEW$TAB" && [[ $(slot_vendor "$(eff_of ROLE_REVIEW)") == "$(eff_of MAIN_VENDOR)" ]] \
+    && add_change ROLE_REVIEW_FALLBACK ""
   warn_slots
   tmp=$(mktemp "${TMPDIR:-/tmp}/harness-models.XXXXXX") || die "임시 파일 생성 실패"
   if [[ -f $LOCAL ]]; then cat "$LOCAL" >"$tmp"; else printf '%s\n' "$HEADER" >"$tmp"; fi

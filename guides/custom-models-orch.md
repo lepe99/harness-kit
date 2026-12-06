@@ -24,7 +24,7 @@
 | `ROLE_AUDIT` · `ROLE_TASK` · `ROLE_FAST` | 전체 감사 / 보조 작업 / `task --fast` |
 | `ORCH_BACKEND` | 외부 에이전트 실행기(`cli` 기본. 다른 어댑터는 `experimental/`) |
 
-## 2. 조합별 프리셋 6종
+## 2. 조합별 프리셋 7종
 
 `scripts/configure.sh` 1줄 명령과 그 결과로 `.harness/models.local.env`에 들어가는 줄입니다. 저장 직후 `scripts/doctor.sh --cli`가 자동으로 확인합니다.
 
@@ -65,6 +65,16 @@ scripts/configure.sh --review claude/<모델 ID>:high      # <모델 ID>는 그 
 ROLE_REVIEW="claude/<모델 ID>:high"
 ```
 모델 ID는 구독 플랜·CLI 버전에 따라 바뀝니다. 고정이 꼭 필요할 때만 쓰고, 평소에는 `default`를 권합니다.
+
+**⑦ 단일 벤더(CLI가 하나뿐일 때) — 예: Claude만 설치**
+```bash
+scripts/configure.sh --review claude/default:medium --audit claude/default:high --task claude/default:medium --fast claude/default:low
+```
+```bash
+ROLE_REVIEW="claude/default:medium"
+ROLE_REVIEW_FALLBACK=""        # 메인과 같은 벤더를 리뷰어로 고르면 configure.sh가 비운다(팀 대체 슬롯이 덮어쓰지 않게)
+```
+리뷰는 같은 벤더 CLI가 격리된 읽기 전용 worktree에서 비동기로 합니다. **교차 검증이 아니고, 메인과 같은 구독 한도를 씁니다.** 다른 벤더 CLI를 설치하면 ②~④로 바꿉니다. `doctor.sh`는 이 상태를 `[INFO] 단일 벤더 비동기 리뷰`로 보여 줍니다.
 
 ## 3. 자주 묻는 커스텀 FAQ
 
