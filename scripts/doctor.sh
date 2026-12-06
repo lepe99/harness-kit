@@ -227,9 +227,8 @@ check_skills() {
     warn "검증 스킬이 있지만 harness.conf의 VERIFY_CMD·START_CMD가 비어 있음:$vhits → 스킬의 일괄 실행 스크립트를 VERIFY_CMD에 연결한다"
   fi
   # codex·agy 리뷰어는 ~/.agents/skills(codex는 $CODEX_HOME/skills도)의 스킬 설명을 매 호출 읽는다(v4.4.1 실측: 스킬당 약 64~76토큰)
-  rv=${ROLE_REVIEW:-}; fb=${ROLE_REVIEW_FALLBACK:-}; eff=$rv
-  [[ $(slot_vendor "$rv") == "$MAIN_VENDOR" && -n $fb ]] && eff=$fb
-  effc=$(slot_cli "$eff")
+  rv=${ROLE_REVIEW:-}; fb=${ROLE_REVIEW_FALLBACK:-}
+  eff=$(effective_review_slot "$MAIN_VENDOR" "$rv" "$fb" "$ORCH_BACKEND"); effc=$(slot_cli "$eff")
   if [[ $effc == codex || $effc == agy ]]; then
     n=$(skill_count "$HOME/.agents/skills")
     [[ $effc == codex ]] && n=$((n + $(skill_count "$codex_home/skills")))
