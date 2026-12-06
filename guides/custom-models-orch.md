@@ -50,7 +50,7 @@ scripts/configure.sh --main codex --review claude/default:medium
 MAIN_VENDOR="codex"
 ROLE_REVIEW="claude/default:medium"
 ```
-`ROLE_AUDIT`·`ROLE_TASK`도 Claude로 돌리려면 `--audit claude/default:high --task claude/default:medium`을 더합니다(대화형 `scripts/configure.sh`는 이것을 한 번에 묻습니다).
+`ROLE_AUDIT`·`ROLE_TASK`도 Claude로 돌리려면 `--audit claude/default:high --task claude/default:medium`을 더합니다.
 
 **④ Antigravity(agy) 메인 + Claude 리뷰**
 ```bash

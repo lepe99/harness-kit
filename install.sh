@@ -517,7 +517,7 @@ fi
 while IFS= read -r m; do [[ -n $m ]] && note "$m"; done < <(secret_warn)   # 옛 위치(../.secrets/) 등 deny 범위 밖
 (( KIT_INSIDE )) && note "키트가 프로젝트 안($KIT)에 있다. 설치 완료 뒤 이 폴더를 지우거나 .gitignore에 추가한다(프로젝트에 커밋되지 않게)."
 
-# 마무리 순서: ① 교차 리뷰 CLI 확인(출력 캡처) ② 필요할 때만 개인 설정 질문 ③ 확인할 것·다음 할 일
+# 마무리 순서: ① 교차 리뷰 CLI 확인(출력 캡처) ② 필요할 때만 개인 설정 명령 안내 ③ 확인할 것·다음 할 일
 if (( ! DRY )) && [[ -x $T/scripts/doctor.sh ]]; then
   echo; DOC_OUT=$(cd "$T" && scripts/doctor.sh --cli 2>/dev/null) || true   # 없으면 models.local.env 예시를 보여 준다
   printf '%s\n' "$DOC_OUT"
@@ -525,13 +525,7 @@ if (( ! DRY )) && [[ -x $T/scripts/doctor.sh ]]; then
   if (( INTERACTIVE && ! UPDATE )) && [[ ! -f $T/.harness/models.local.env && -x $T/scripts/configure.sh ]]; then
     [[ $DOC_OUT == *"[WARN]"* ]] && ask_cfg=1          # 기본 리뷰어 CLI가 없는 등
   fi
-  if (( ask_cfg )); then
-    printf '\n지금 메인·리뷰어 설정을 맞출까요? [y/N] '; read -r ans || ans=""
-    case $ans in
-      y|Y|yes|YES) echo; ( cd "$T" && scripts/configure.sh ) || echo "  configure.sh 실패 — 나중에 scripts/configure.sh로 다시 한다" ;;
-      *) note "모델 개인 설정: scripts/configure.sh (현재 값: scripts/configure.sh --show)" ;;
-    esac
-  fi
+  (( ask_cfg )) && note "메인·리뷰어 개인 설정: scripts/configure.sh --main <벤더> --review <슬롯> (현재 값: scripts/configure.sh --show)"
 fi
 if [[ -n $NOTES ]]; then echo; echo "확인할 것:"; printf '%s' "$NOTES" | sed 's/^/  · /'; fi
 echo

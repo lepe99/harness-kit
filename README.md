@@ -96,10 +96,9 @@ cd <내_프로젝트> && ~/.cache/harness-kit/install.sh .
 ```
 
 - **기존 파일과 Git 훅을 덮어쓰지 않습니다.** 이미 있는 `AGENTS.md`·`harness.conf`·`.env.example`·`.claude/settings.json`·기존 훅(`.husky`·`.git/hooks/`)은 보존하고 합칠 방법만 안내합니다.
-- 설치가 끝나면 교차 리뷰 CLI를 자동 점검합니다. 기본 리뷰어 CLI가 없으면 **설정을 지금 맞출지 한 번만** 묻습니다(대화형일 때).
+- 설치가 끝나면 교차 리뷰 CLI를 자동 점검합니다. 기본 리뷰어 CLI가 없으면 바꿀 설정 명령을 안내합니다.
 - **메인·리뷰어 벤더 설정**은 언제든 `scripts/configure.sh`로 바꿀 수 있습니다. 팀 설정(`.harness/models.env`)은 건드리지 않고 개인 파일(`.harness/models.local.env`, gitignore)만 안전하게 고칩니다.
   ```bash
-  scripts/configure.sh                                              # 대화형: CLI 감지 → 번호 선택 (Enter = 추천값)
   scripts/configure.sh --main codex --review claude/default:medium  # 1줄 설정 (--dry-run으로 미리 보기)
   scripts/configure.sh --show                                       # 현재 실효 설정과 출처 확인
   ```
@@ -188,7 +187,7 @@ scripts/dispatch.sh review PR-order main..HEAD
 | **`scripts/dispatch.sh`** | 커밋 직후 · 보조 작업 | `review <ID> <A..B> ["참고"]` 교차 리뷰, `task <ID> "<지시>"`(`--fast`), `audit FINAL` |
 | **`scripts/review-status.sh`** | 태스크 사이 | 도착한 판정·BLOCKER/MAJOR·승격 후보 요약 (`--done <ID>`, `--drop <ID>`) |
 | **`scripts/doctor.sh`** | 설치 후 · 이상할 때 | 키트 버전·빈칸·훅·시크릿·교차 리뷰 CLI(버전 포함)·외부 스킬 한 화면 진단 (`--cli`) |
-| `scripts/configure.sh` | 벤더·리뷰어 변경 | 개인 설정 대화형·1줄 변경 (`--show`, `--dry-run`, `--reset`) |
+| `scripts/configure.sh` | 벤더·리뷰어 변경 | 개인 설정 1줄 변경 (`--show`, `--dry-run`, `--reset`) |
 | `scripts/verify.sh` | 기능 완료 · PR 전 | 런타임 검증 실행 + 증거(`summary.md`) 저장 |
 
 <details>

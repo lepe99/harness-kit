@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 개인 모델·오케스트레이터 설정 도우미(0토큰, jq 불필요). 팀 공유 .harness/models.env는 건드리지 않고
 # 개인 파일 .harness/models.local.env(gitignore)만 만들거나 키 단위로 고친다(다른 줄·주석은 그대로 둔다).
-#   scripts/configure.sh                대화형: 설치된 CLI를 감지해 번호로 고른다(Enter = 추천값)
+#   scripts/configure.sh                --show와 같은 실효 설정 + 이 사용법
 #   scripts/configure.sh --show         실효 설정과 출처(models.env · models.local.env · 환경변수 · 기본값), 실제 교차 리뷰 슬롯
 #   scripts/configure.sh [--main <claude|codex|antigravity>] [--review <슬롯>] [--audit <슬롯>] [--task <슬롯>] [--fast <슬롯>]
 #                        [--orch <cli|...>] [--dry-run]   (paseo·의사결정 레이어는 키트 experimental/README.md)
@@ -217,7 +217,7 @@ do_reset() {
   run_doctor
 }
 
-# ── 설정 반영(플래그·대화형 공통) ─────────────────────────────────
+# ── 설정 반영 ─────────────────────────────────
 NOTE_AFTER=""
 do_apply() {
   local tmp
@@ -241,53 +241,10 @@ do_apply() {
   run_doctor
 }
 
-# ── 대화형 ────────────────────────────────────────────────────────
-ask() { # ask <질문> → ANS (입력이 끝나면 빈 값)
-  printf '%s ' "$1"; ANS=""; IFS= read -r ANS || ANS=""
-  ANS=$(printf '%s' "$ANS" | tr -d '[:space:]')
-}
-interactive() {
-  local inst main rv fb audit rec c v prov
-  inst=$(installed_clis)
-  echo "설치된 CLI: ${inst:-없음}"
-  main=$(cur_of MAIN_VENDOR); rv=$(cur_of ROLE_REVIEW); fb=$(cur_of ROLE_REVIEW_FALLBACK)
-  echo "현재: 메인 $main · 리뷰 $(review_effective "$main" "$rv" "$fb") · 오케스트레이터 $(cur_of ORCH_BACKEND)"
-  echo "(Enter = 괄호 안 기본값)"
-
-  ask "1) 메인 에이전트 벤더 — 1) claude 2) codex 3) antigravity(agy) [$main]:"
-  case $ANS in 1|claude) main=claude ;; 2|codex) main=codex ;; 3|antigravity|agy) main=antigravity ;; "") ;; *) val_err "1~3 중에서 고른다: $ANS" ;; esac
-  [[ $main != "$(cur_of MAIN_VENDOR)" ]] && add_change MAIN_VENDOR "$main"
-
-  # 추천 리뷰어: 지금 리뷰 슬롯이 다른 벤더이고 CLI가 있으면 유지, 아니면 설치된 다른 벤더 CLI
-  rec=""
-  v=$(review_effective "$main" "$rv" "$fb")
-  if [[ $(slot_vendor "$v") != "$main" ]] && command -v "$(slot_cli "$v")" >/dev/null; then rec=$v
-  else
-    for c in $inst; do
-      [[ $c == agy ]] && c=antigravity
-      [[ $(slot_vendor "$c/default") != "$main" ]] && { rec="$c/default:medium"; break; }
-    done
-  fi
-  [[ -n $rec ]] || { rec=$v; echo "  (메인과 다른 벤더 CLI가 없다 — 교차 리뷰를 쓰려면 claude·codex·agy 중 하나를 설치한다)"; }
-  ask "2) 교차 리뷰어 슬롯 — claude | codex | antigravity 또는 <provider>/<model>[:<thinking>] [$rec]:"
-  case $ANS in "") v=$rec ;; claude|codex|antigravity|agy) v="$ANS/default:medium" ;; *) v=$ANS ;; esac
-  v=$(norm_value ROLE_REVIEW "$v") || exit 2
-  [[ $v != "$rv" ]] && add_change ROLE_REVIEW "$v"
-  prov=${v%%/*}
-  audit=$(cur_of ROLE_AUDIT)
-  if [[ ${audit%%/*} != "$prov" ]]; then
-    ask "   ROLE_AUDIT·ROLE_TASK·ROLE_FAST도 $prov 로 맞출까요? [Y/n]:"
-    case $ANS in n|N|no|NO) ;; *) add_change ROLE_AUDIT "$prov/default:high"; add_change ROLE_TASK "$prov/default:medium"; add_change ROLE_FAST "$prov/default:low" ;; esac
-  fi
-
-  [[ -n $CHANGES ]] || { echo; echo "바꿀 것 없음 — 지금 설정을 그대로 쓴다"; run_doctor; return 0; }
-  echo; do_apply
-}
-
 case $ACTION in
   show)  do_show ;;
   reset) do_reset ;;
   set)   if (( N_SET > 0 )); then do_apply
          elif (( DRY )); then usage_err "--dry-run은 설정 옵션(--main 등)이나 --reset과 함께 쓴다"
-         else interactive; fi ;;
+         else do_show; echo; sed -n '4,8p' "$0"; fi ;;
 esac

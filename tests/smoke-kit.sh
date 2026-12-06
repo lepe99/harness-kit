@@ -412,15 +412,14 @@ t_configure() {
   out=$(cd "$p" && scripts/configure.sh --reset 2>&1)
   has "configure --reset: 없으면 이미 기본값" "$out" "이미 기본값"
   check_not "configure --reset: 없으면 백업 폴더 미생성" test -e "$p/.harness/.bak"
-  # jq 없는 PATH · 대화형(파이프 입력, paseo·벤더 CLI 없는 PATH에서 질문 순서 고정)
+  # jq 없는 PATH · 인자 없음(대화형 없음: 실효 설정 + 사용법, 파일은 그대로)
   path_without "$TMP/cfg-nocli" jq claude codex agy paseo gemini
   out=$(cd "$p" && PATH="$TMP/cfg-nocli" scripts/configure.sh --main codex --review claude/default:low --no-doctor 2>&1); eq "configure: jq 없는 PATH exit 0" "$?" "0"
   rm -f "$lf"
-  out=$(cd "$p" && printf '2\nclaude\n\n\n' | PATH="$TMP/cfg-nocli" scripts/configure.sh --no-doctor 2>&1); eq "configure 대화형: exit 0" "$?" "0"
-  has_line "configure 대화형: 메인 codex" "$lf" 'MAIN_VENDOR="codex"'
-  has_line "configure 대화형: 리뷰어 claude" "$lf" 'ROLE_REVIEW="claude/default:medium"'
-  has_line "configure 대화형: 보조 슬롯도 맞춤" "$lf" 'ROLE_AUDIT="claude/default:high"'
-  lacks "configure 대화형: 오케스트레이터·의사결정 질문 없음" "$out" "의사결정"
+  out=$(cd "$p" && printf '2\nclaude\n' | PATH="$TMP/cfg-nocli" scripts/configure.sh 2>&1); eq "configure 인자 없음: exit 0" "$?" "0"
+  has "configure 인자 없음: 실효 설정" "$out" "실효 설정"
+  has "configure 인자 없음: 사용법" "$out" "--main <claude|codex|antigravity>"
+  check_not "configure 인자 없음: 입력을 읽어 저장하지 않음" test -e "$lf"
 }
 
 t_gates() {
