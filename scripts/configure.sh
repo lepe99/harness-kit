@@ -5,7 +5,6 @@
 #   scripts/configure.sh --show         실효 설정과 출처(models.env · models.local.env · 환경변수 · 기본값), 실제 교차 리뷰 슬롯
 #   scripts/configure.sh [--main <claude|codex|antigravity>] [--review <슬롯>] [--audit <슬롯>] [--task <슬롯>] [--fast <슬롯>]
 #                        [--orch <cli|...>] [--dry-run]   (paseo·의사결정 레이어는 키트 experimental/README.md)
-#   scripts/configure.sh --reset [--dry-run]   models.local.env를 .harness/.bak/<시각>/에 백업하고 지운다(팀 기본값으로 돌아간다)
 # 슬롯: <provider>/<model>[:<thinking>]  예) claude/default:medium · codex/default:high · antigravity/default:medium (agy/… 허용)
 # 저장 뒤 scripts/doctor.sh --cli로 바로 확인한다. 내부용: --root <dir>(대상 프로젝트 지정, install.sh) · --no-doctor(확인 생략)
 set -uo pipefail
@@ -27,8 +26,7 @@ add_change() { CHANGES="$CHANGES$1$TAB$2$NL"; }
 need_val() { [[ $2 -ge 2 && -n $3 ]] || usage_err "$1 값이 필요하다"; }
 while (( $# )); do
   case $1 in
-    --show)  [[ $ACTION == set ]] || usage_err "--show·--reset은 함께 쓰지 않는다"; ACTION=show ;;
-    --reset) [[ $ACTION == set ]] || usage_err "--show·--reset은 함께 쓰지 않는다"; ACTION=reset ;;
+    --show)  ACTION=show ;;
     --dry-run) DRY=1 ;;
     --no-doctor) DOCTOR=0 ;;
     --root) need_val "$1" $# "${2:-}"; ROOT_ARG=$2; shift ;;
@@ -46,7 +44,7 @@ while (( $# )); do
   esac
   shift
 done
-(( N_SET > 0 )) && [[ $ACTION != set ]] && usage_err "--show·--reset은 설정 옵션(--main 등)과 함께 쓰지 않는다"
+(( N_SET > 0 )) && [[ $ACTION != set ]] && usage_err "--show는 설정 옵션(--main 등)과 함께 쓰지 않는다"
 [[ $ACTION == show && $DRY == 1 ]] && usage_err "--show는 --dry-run과 함께 쓰지 않는다"
 
 # --root: 대상 프로젝트 기준으로 다시 맞춘다. 키트 폴더의 개인 설정(models.local.env)은 읽지 않는다
@@ -78,7 +76,6 @@ cur_of() { # cur_of <키>: 지금 실효 값
     *) v=$(_file_get "$1" "$TEAM") ;;
   esac
   [[ -n $v ]] || v=$(default_of "$1")
-  [[ $1 == MAIN_VENDOR && $v == gemini ]] && v=antigravity
   printf '%s' "$v"
 }
 # eff_of <키>: 이번 변경을 반영한 값
@@ -102,15 +99,11 @@ norm_value() { # norm_value <키> <값>: 정규화한 값 출력, 잘못되면 e
       case $v in
         claude|codex|antigravity) ;;
         agy) v=antigravity ;;
-        gemini|google) val_err "Gemini CLI는 지원 종료 — --main antigravity(agy)를 쓴다" ;;
         *) val_err "--main은 claude | codex | antigravity(agy): $v" ;;
       esac ;;
     ROLE_*)
       [[ $v =~ $SLOT_RE ]] || val_err "슬롯 형식이 아니다(<provider>/<model>[:<thinking>]): $v"
-      case ${v%%/*} in
-        gemini|google) val_err "gemini·google 슬롯은 지원 종료(Gemini CLI) — antigravity/<model>(agy)로 쓴다: $v" ;;
-        agy) v="antigravity/${v#agy/}" ;;
-      esac ;;
+      [[ ${v%%/*} == agy ]] && v="antigravity/${v#agy/}" ;;
     ORCH_BACKEND)
       [[ $v =~ $ORCH_RE ]] || val_err "--orch 이름은 영문 소문자·숫자·_- 만: $v"
       [[ -f $ROOT/scripts/orch.d/$v.sh || -f $SELF_ROOT/scripts/orch.d/$v.sh ]] || val_err "오케스트레이터 어댑터 없음: scripts/orch.d/$v.sh"
@@ -144,12 +137,6 @@ apply_to() { # apply_to <파일>: CHANGES 전부 반영
   local k v
   while IFS=$TAB read -r k v; do [[ -n $k ]] && { upsert "$1" "$k" "$v" || return 1; }; done <<<"$CHANGES"
   return 0
-}
-bak_dir() { # 이번 실행의 백업 폴더(루트 기준 상대 경로). 같은 초에 이미 있으면 -1, -2 …
-  local base n=0 d
-  base=".harness/.bak/$(date +%Y%m%d-%H%M%S)"; d=$base
-  while [[ -e $ROOT/$d ]]; do n=$((n + 1)); d="$base-$n"; done
-  echo "$d"
 }
 run_doctor() {
   (( DOCTOR )) || return 0
@@ -204,19 +191,6 @@ do_show() {
   return 0
 }
 
-# ── --reset ───────────────────────────────────────────────────────
-do_reset() {
-  local d
-  if [[ ! -f $LOCAL ]]; then echo "이미 기본값(.harness/models.local.env 없음) — 바꿀 것 없음"; return 0; fi
-  if (( DRY )); then
-    echo "dry-run: .harness/models.local.env를 .harness/.bak/<시각>/.harness/models.local.env로 옮길 예정(기록하지 않음)"; return 0
-  fi
-  d=$(bak_dir)
-  mkdir -p "$ROOT/$d/.harness" && mv "$LOCAL" "$ROOT/$d/.harness/models.local.env" || die "백업 실패: $d"
-  echo "초기화: .harness/models.local.env → $d/.harness/models.local.env (팀 기본값으로)"
-  run_doctor
-}
-
 # ── 설정 반영 ─────────────────────────────────
 NOTE_AFTER=""
 do_apply() {
@@ -243,8 +217,7 @@ do_apply() {
 
 case $ACTION in
   show)  do_show ;;
-  reset) do_reset ;;
   set)   if (( N_SET > 0 )); then do_apply
-         elif (( DRY )); then usage_err "--dry-run은 설정 옵션(--main 등)이나 --reset과 함께 쓴다"
+         elif (( DRY )); then usage_err "--dry-run은 설정 옵션(--main 등)과 함께 쓴다"
          else do_show; echo; sed -n '4,8p' "$0"; fi ;;
 esac

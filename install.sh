@@ -514,7 +514,7 @@ if [[ -f $T/.env.example ]]; then
     note "시크릿 파일 양식 만들기: scripts/init-secrets.sh  (→ $starget)"
   fi
 fi
-while IFS= read -r m; do [[ -n $m ]] && note "$m"; done < <(secret_warn)   # 옛 위치(../.secrets/) 등 deny 범위 밖
+while IFS= read -r m; do [[ -n $m ]] && note "$m"; done < <(secret_warn)   # deny 범위 밖 사용자 지정 위치
 (( KIT_INSIDE )) && note "키트가 프로젝트 안($KIT)에 있다. 설치 완료 뒤 이 폴더를 지우거나 .gitignore에 추가한다(프로젝트에 커밋되지 않게)."
 
 # 마무리 순서: ① 교차 리뷰 CLI 확인(출력 캡처) ② 필요할 때만 개인 설정 명령 안내 ③ 확인할 것·다음 할 일

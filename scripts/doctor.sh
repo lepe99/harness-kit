@@ -39,7 +39,7 @@ cli_version() {
 }
 
 check_cli() {
-  local installed="" c rv fb eff effv effc slot name missing="" dep=""
+  local installed="" c rv fb eff effv effc slot name missing=""
   for c in claude codex agy; do command -v "$c" >/dev/null && installed="$installed $c"; done   # agy = Antigravity CLI
   installed=${installed# }
   if [[ $ORCH_BACKEND != cli ]]; then   # paseo 등 experimental 어댑터(experimental/README.md)
@@ -60,19 +60,16 @@ check_cli() {
   [[ $(slot_vendor "$rv") == "$MAIN_VENDOR" && -n $fb ]] && eff=$fb
   effv=$(slot_vendor "$eff"); effc=$(slot_cli "$eff")
   if [[ $effv == "$MAIN_VENDOR" ]]; then warn "리뷰어가 메인과 같은 벤더($effv) — 교차 검증이 아님"
-  elif [[ $effc == gemini ]]; then warn "리뷰 슬롯 '$eff'는 지원 종료(Gemini CLI) — antigravity/<model>(agy)로 바꾼다"
   elif command -v "$effc" >/dev/null; then ok "교차 리뷰: $effv ($effc, 메인 ${MAIN_VENDOR}와 다른 벤더)"
   else warn "교차 리뷰 CLI '$effc'가 없음 — dispatch.sh review가 실패한다"; fi
   for slot in ROLE_AUDIT ROLE_TASK ROLE_FAST; do
     [[ -n ${!slot:-} ]] || continue
     name=$(slot_cli "${!slot}")
-    if [[ $name == gemini ]]; then dep="$dep $slot"   # 예전 gemini 바이너리가 남아 있어도 지원 종료로 본다
-    elif ! command -v "$name" >/dev/null; then missing="$missing $slot($name)"; fi
+    command -v "$name" >/dev/null || missing="$missing $slot($name)"
   done
   [[ -z $missing ]] || warn "CLI가 없는 슬롯:$missing"
-  [[ -z $dep ]] || warn "지원 종료(Gemini CLI) 슬롯:$dep — antigravity/<model>(agy)로 바꾼다"
   # 고칠 방법: 설치된 CLI 중 메인과 다른 벤더로 슬롯을 바꾸는 예시
-  if [[ -n $missing || -n $dep || $effc == gemini || ( $effv != "$MAIN_VENDOR" && -z "$(command -v "$effc" 2>/dev/null || true)" ) ]]; then
+  if [[ -n $missing || ( $effv != "$MAIN_VENDOR" && -z "$(command -v "$effc" 2>/dev/null || true)" ) ]]; then
     local alt=""
     for c in $installed; do
       [[ $c == agy ]] && c=antigravity   # 슬롯 provider 이름
@@ -167,7 +164,7 @@ if [[ -x $ROOT/scripts/env-check.sh ]] && git rev-parse --is-inside-work-tree >/
   elif (( ew > 0 )); then warn "시크릿 점검 WARN ${ew}건 — scripts/env-check.sh로 확인한다"
   else ok "시크릿 점검 통과 (scripts/env-check.sh)"; fi
   # 건수는 위 한 줄로만 센다(중복 카운트 없음). 내용(이름·경로만)은 최대 5줄 덧붙인다
-  grep -E '^(FAIL|WARN) ' <<<"$ec" | grep -v -e 'Claude Code deny' -e '옛 시크릿 파일' | head -5 | sed 's/^/       · /'   # deny 범위 경고는 위에서 따로 보였다
+  grep -E '^(FAIL|WARN) ' <<<"$ec" | grep -v -e 'Claude Code deny' | head -5 | sed 's/^/       · /'   # deny 범위 경고는 위에서 따로 보였다
 elif [[ -f $ROOT/.claude/settings.json ]]; then
   # Git 저장소가 아니면 env-check.sh가 돌지 않으므로 Claude 차단 규칙만 직접 본다
   while IFS= read -r m; do [[ -n $m ]] && warn "$m"; done < <(claude_deny_gaps)

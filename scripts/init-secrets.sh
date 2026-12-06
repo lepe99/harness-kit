@@ -2,16 +2,13 @@
 # 시크릿 파일 양식을 저장소 밖에 만든다(수동 세팅용). 값은 사용자가 직접 채운다. 값을 출력하지 않는다.
 #   scripts/init-secrets.sh          ~/.config/harness/secrets/<repo>.env  (디렉터리 700, 파일 600. Claude Code deny가 막는 위치)
 # .env.example에서 값이 빈 키(+ "# @secret" 표시 키)를 "KEY=" 줄로 쓴다. 파일이 이미 있으면 덮어쓰지 않고 빠진 키만 덧붙인다.
-# 위치를 직접 정하려면 HARNESS_SECRET_FILE=<경로>. 옛 위치(../.secrets/<repo>.env)만 있으면 새로 만들지 않고 옮기는 명령을 안내한다.
+# 위치를 직접 정하려면 HARNESS_SECRET_FILE=<경로>.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
 case ${1:-} in --home|"") ;; *) sed -n '2,5p' "$0" >&2; exit 2 ;; esac   # --home: 예전 옵션(지금은 기본값)
 [[ -f $ENV_SCHEMA ]] || die ".env.example(양식)이 없음"
 F=$(secret_target)
-if [[ ! -f $F && $(secret_file) == "$(secret_legacy_file)" ]]; then
-  secret_deny_warnings >&2; exit 1   # 빈 새 파일이 옛 파일의 값을 가리지 않게 옮기기부터 한다
-fi
 case $F in "$ROOT"/*) die "시크릿 파일이 저장소 안($F)을 가리킴 — 저장소 밖 경로를 쓴다" ;; esac
 D=$(dirname "$F")
 mkdir -p "$D"; chmod 700 "$D"

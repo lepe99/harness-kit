@@ -35,7 +35,7 @@ elif [[ -n $(secret_keys) ]]; then
 else
   echo "OK  필수 시크릿 없음(.env.example에 빈 값 키가 없다) — 시크릿 파일 불필요"
 fi
-while IFS= read -r m; do [[ -n $m ]] && warn "$m"; done < <(secret_deny_warnings)   # ../.secrets/ 등 deny 범위 밖
+while IFS= read -r m; do [[ -n $m ]] && warn "$m"; done < <(secret_deny_warnings)   # deny 범위 밖 사용자 지정 위치
 
 # 3) 양식(.env.example) 대조
 if [[ -f $ENV_SCHEMA ]]; then

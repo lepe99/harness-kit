@@ -369,7 +369,7 @@ t_configure() {
   eq "configure 업서트: export·중복 → 큰따옴표 한 줄" "$(grep -c 'ROLE_REVIEW' "$lf")·$(grep -c '^ROLE_REVIEW="codex/default:high"$' "$lf")" "1·1"
   # 잘못된 입력·상호 배타 옵션 → exit 2, 파일 무변경
   s1=$(cksum <"$lf")
-  for args in "--main gemini" "--review google/default" "--review claude/a;id" "--orch nonexistent" "--show --main codex" "--review claude" "--mode loud" "--bogus"; do
+  for args in "--main gemini" "--review claude/a;id" "--orch nonexistent" "--show --main codex" "--review claude" "--mode loud" "--bogus"; do
     (cd "$p" && scripts/configure.sh $args --no-doctor >/dev/null 2>&1); rc=$?
     eq "configure $args → exit 2" "$rc" "2"
   done
@@ -401,17 +401,9 @@ t_configure() {
   out=$("$kc/scripts/configure.sh" --root "$q" --show 2>&1)
   has "configure --root --show: 대상에 models.env 없으면 키트 기본값" "$out" "models.env(키트 기본)"
   lacks "configure --root --show: 키트 local 값 미노출" "$out" "kit/leak"
-  # --reset
-  out=$(cd "$p" && scripts/configure.sh --reset --dry-run 2>&1)
-  check "configure --reset --dry-run: 파일 유지" test -f "$lf"
-  check_not "configure --reset --dry-run: 백업 폴더 미생성" test -e "$p/.harness/.bak"
-  out=$(cd "$p" && scripts/configure.sh --reset --no-doctor 2>&1); eq "configure --reset: exit 0" "$?" "0"
-  check_not "configure --reset: models.local.env 제거" test -e "$lf"
-  check "configure --reset: .harness/.bak/<시각>/.harness/models.local.env 백업" bash -c 'ls "$1"/.harness/.bak/*/.harness/models.local.env >/dev/null 2>&1' _ "$p"
-  rm -rf "$p/.harness/.bak"
-  out=$(cd "$p" && scripts/configure.sh --reset 2>&1)
-  has "configure --reset: 없으면 이미 기본값" "$out" "이미 기본값"
-  check_not "configure --reset: 없으면 백업 폴더 미생성" test -e "$p/.harness/.bak"
+  # --reset은 v4.6.0에 제거(개인 설정 되돌리기 = models.local.env 삭제)
+  (cd "$p" && scripts/configure.sh --reset >/dev/null 2>&1); eq "configure --reset: 없는 옵션 → exit 2" "$?" "2"
+  rm -f "$lf"
   # jq 없는 PATH · 인자 없음(대화형 없음: 실효 설정 + 사용법, 파일은 그대로)
   path_without "$TMP/cfg-nocli" jq claude codex agy paseo gemini
   out=$(cd "$p" && PATH="$TMP/cfg-nocli" scripts/configure.sh --main codex --review claude/default:low --no-doctor 2>&1); eq "configure: jq 없는 PATH exit 0" "$?" "0"
@@ -594,15 +586,6 @@ t_doctor() {
   out=$(cd "$p" && PATH="$TMP/vercli:$TMP/onlyagy:$TMP/nocli" scripts/doctor.sh --cli 2>&1)
   has "doctor.sh --cli: 설치 CLI 버전 첫 줄" "$out" "codex codex-cli 9.9.9"
   lacks "doctor.sh --cli: 버전 둘째 줄은 생략" "$out" "second line"
-  out=$(cd "$p" && PATH="$TMP/onlyagy:$TMP/nocli" ROLE_REVIEW="gemini/default" scripts/doctor.sh --cli 2>&1)
-  has "doctor.sh --cli: gemini 슬롯 지원 종료 안내" "$out" "지원 종료(Gemini CLI)"
-  # 예전 gemini 바이너리가 남아 있어도 지원 종료로 보고, 바꿀 예시를 보여 준다(보조 슬롯 포함)
-  printf '#!/bin/sh\nexit 0\n' >"$TMP/onlyagy/gemini"; chmod +x "$TMP/onlyagy/gemini"
-  out=$(cd "$p" && PATH="$TMP/onlyagy:$TMP/nocli" ROLE_REVIEW="gemini/default" ROLE_AUDIT="gemini/default:high" scripts/doctor.sh --cli 2>&1)
-  has "doctor.sh --cli: gemini 바이너리 있어도 리뷰 슬롯 지원 종료" "$out" "리뷰 슬롯 'gemini/default'는 지원 종료"
-  has "doctor.sh --cli: gemini 바이너리 있어도 보조 슬롯 지원 종료" "$out" "지원 종료(Gemini CLI) 슬롯: ROLE_AUDIT"
-  has "doctor.sh --cli: gemini 바이너리 있어도 바꿀 예시" "$out" 'ROLE_REVIEW="antigravity/default:medium"'
-  rm -f "$TMP/onlyagy/gemini"
   out=$(cd "$p" && PATH="$TMP/nocli" scripts/doctor.sh --cli 2>&1)
   has "doctor.sh --cli: 다른 벤더 CLI 없음 안내" "$out" "다른 벤더 CLI"
   out=$(cd "$p" && PATH="$TMP/nocli" scripts/doctor.sh 2>&1); check "doctor.sh: jq·CLI 없는 PATH에서도 exit 0" test $? -eq 0
@@ -657,21 +640,10 @@ t_secrets_location() {
   eq "init-secrets.sh: 파일 600" "$(stat -c %a "$home" 2>/dev/null || stat -f %Lp "$home")" "600"
   check_not "init-secrets.sh: ../.secrets/ 미생성" test -e "$TMP/ws/.secrets"
   rm -rf "$HOME/.config/harness"
-  # 옛 위치(../.secrets/)만 있으면: 읽기는 대체 경로로, 새 파일은 만들지 않고 옮기라고 안내
-  mkdir -p "$(dirname "$leg")"; printf 'API_KEY=legacy-value-123456\n' >"$leg"; chmod 600 "$leg"; chmod 700 "$(dirname "$leg")"
-  eq "옛 위치만 있으면 secret_file은 옛 위치(값을 잃지 않음)" "$(cd "$p" && bash -c 'source scripts/lib.sh; secret_file')" "$leg"
-  out=$(cd "$p" && scripts/init-secrets.sh 2>&1); eq "init-secrets.sh: 옛 위치만 있으면 exit 1" "$?" "1"
-  has "init-secrets.sh: 옮기는 명령 안내" "$out" "mv \"$leg\" \"$home\""
-  check_not "init-secrets.sh: 빈 새 파일을 만들지 않음" test -e "$home"
-  out=$(cd "$p" && scripts/env-check.sh 2>&1)
-  has "env-check.sh: ../.secrets/ deny 무력 경고" "$out" "WARN 시크릿 파일이 ../.secrets/에 있음 — Claude Code deny는"
-  lacks "env-check.sh: 값 미노출" "$out" "legacy-value-123456"
-  out=$(cd "$p" && scripts/doctor.sh 2>&1)
-  has "doctor.sh: ../.secrets/ deny 무력 경고" "$out" "[WARN] 시크릿 파일이 ../.secrets/에 있음"
-  # 옮긴 뒤 옛 파일이 남아 있으면 지우라고 안내
-  mkdir -p "$(dirname "$home")"; cp -p "$leg" "$home"
-  eq "새 위치가 있으면 새 위치 우선" "$(cd "$p" && bash -c 'source scripts/lib.sh; secret_file')" "$home"
-  has "env-check.sh: 남은 옛 파일 안내" "$(cd "$p" && scripts/env-check.sh 2>&1)" "옛 시크릿 파일"
+  # 옛 위치(../.secrets/, v4.4 이하)는 v4.6.0부터 읽지 않는다
+  mkdir -p "$TMP/ws/.secrets"; printf 'API_KEY=legacy-value-123456\n' >"$TMP/ws/.secrets/secloc.env"
+  eq "옛 위치(../.secrets/)는 읽지 않음" "$(cd "$p" && bash -c 'source scripts/lib.sh; secret_file')" "$home"
+  lacks "env-check.sh: 값 미노출" "$(cd "$p" && scripts/env-check.sh 2>&1)" "legacy-value-123456"
   rm -rf "$TMP/ws/.secrets" "$HOME/.config/harness"
   # .claude/settings.json을 gitignore하면 doctor가 경고
   printf '.claude/\n' >>"$p/.gitignore"
@@ -1009,10 +981,9 @@ EOF
   p=$(new_proj agy); install_kit "$p" >/dev/null 2>&1
   mkdir -p "$p/src"; echo "a" >"$p/src/a.js"; commit_all "$p"; echo "b" >>"$p/src/a.js"; commit_all "$p" change
   export HK_AGY_ARGV="$argv" HK_AGY_STDIN="$stdin_copy"
-  # 벤더 판정: antigravity 기본 → antigravity, 모델이 claude면 claude. 예전 MAIN_VENDOR=gemini는 antigravity
+  # 벤더 판정: antigravity 기본 → antigravity, 모델이 claude면 claude
   eq "slot_vendor: antigravity/default → antigravity" "$(cd "$p" && bash -c 'source scripts/lib.sh; slot_vendor antigravity/default')" "antigravity"
   eq "slot_vendor: agy/claude-sonnet → claude" "$(cd "$p" && bash -c 'source scripts/lib.sh; slot_vendor agy/claude-sonnet-4:high')" "claude"
-  eq "MAIN_VENDOR=gemini → antigravity" "$(cd "$p" && MAIN_VENDOR=gemini bash -c 'source scripts/lib.sh; load_models; echo $MAIN_VENDOR')" "antigravity"
   # 리뷰: 읽기 전용 플래그·허용 목록·표준 입력 NDJSON
   (cd "$p" && PATH="$d:$PATH" ROLE_REVIEW="antigravity/default" scripts/dispatch.sh review A1 HEAD~1..HEAD >/dev/null 2>&1)
   check "agy: 결과 파일 생성" wait_file "$p/.harness/reviews/A1.md"
@@ -1031,7 +1002,8 @@ EOF
   u=$(tr '\n' ' ' <"$argv" 2>/dev/null)
   has "agy 고정 모델: 40줄 이하 low → 같은 계열 low 변형" "$u" "--model gem-x-low "
   lacks "agy 고정 모델: --effort를 함께 넘기지 않음" "$u" "--effort"
-  (cd "$p" && PATH="$d:$PATH" ROLE_REVIEW="antigravity/gem-x-high:high" DISPATCH_THINKING=xhigh scripts/dispatch.sh review A1x HEAD~1..HEAD >/dev/null 2>&1)
+  for i in $(seq 1 50); do echo "line $i"; done >>"$p/src/a.js"; commit_all "$p" big   # 40줄 넘는 diff: 자동 low로 낮추지 않는다
+  (cd "$p" && PATH="$d:$PATH" ROLE_REVIEW="antigravity/gem-x-high:xhigh" scripts/dispatch.sh review A1x HEAD~1..HEAD >/dev/null 2>&1)
   check "agy 고정 모델(xhigh): 결과 파일 생성" wait_file "$p/.harness/reviews/A1x.md"
   u=$(tr '\n' ' ' <"$argv" 2>/dev/null)
   has "agy 고정 모델: 변형이 없을 수 있는 xhigh는 고정 모델 유지" "$u" "--model gem-x-high "
@@ -1072,9 +1044,9 @@ EOF
   (cd "$p" && PATH="$d:$PATH" HK_FAKE_ERR=1 ROLE_REVIEW="antigravity/default" scripts/dispatch.sh review A2 HEAD~1..HEAD >/dev/null 2>&1)
   for i in $(seq 1 50); do grep -q '실패' "$p/.harness/reviews/.logs/A2.log" 2>/dev/null && break; sleep 0.2; done
   check_not "agy status ERROR: 결과 파일 없음" test -e "$p/.harness/reviews/A2.md"
-  # 지원 종료한 gemini 슬롯은 안내와 함께 실패한다
+  # 모르는 프로바이더 슬롯(예전 gemini/…)은 지원 프로바이더 안내와 함께 실패한다
   out=$(cd "$p" && PATH="$d:$PATH" ROLE_REVIEW="gemini/default" scripts/dispatch.sh review A3 HEAD~1..HEAD 2>&1)
-  has "gemini 슬롯: 지원 종료 안내" "$out" "antigravity/<model>"
+  has "모르는 프로바이더 슬롯: 안내" "$out" "지원하지 않는 프로바이더"
   # agy plan 모드가 아니면 막는다(MODE_antigravity로 기본 모드를 강제해도)
   out=$(cd "$p" && PATH="$d:$PATH" ROLE_REVIEW="antigravity/default" MODE_antigravity=auto scripts/dispatch.sh review A4 HEAD~1..HEAD 2>&1)
   has "agy: plan 외 모드 차단" "$out" "허용하지 않음 (plan"

@@ -13,7 +13,7 @@
 적용 순서: 환경변수 > `models.local.env` > `models.env` > 기본값. 지금 실제로 쓰이는 값과 출처는 `scripts/configure.sh --show`로 봅니다.
 
 **슬롯 형식** `"<provider>/<model>[:<thinking>]"`
-- provider: `claude` · `codex` · `antigravity`(별칭 `agy`). `gemini/…`는 지원 종료(→ `antigravity/<model>`).
+- provider: `claude` · `codex` · `antigravity`(별칭 `agy`).
 - model: `default`면 각 CLI의 기본(구독) 모델을 씁니다(모델 ID가 낡아 실패하는 일이 없습니다).
 - thinking: `minimal|low|medium|high|xhigh|max`. 기본 `cli` 어댑터에서 claude·agy는 `low`~`max`, codex는 `minimal`~`xhigh`만 씁니다(`configure.sh`가 범위 밖이면 경고).
 
@@ -28,7 +28,7 @@
 
 `scripts/configure.sh` 1줄 명령과 그 결과로 `.harness/models.local.env`에 들어가는 줄입니다. 저장 직후 `scripts/doctor.sh --cli`가 자동으로 확인합니다.
 
-**① Claude 메인 + Codex 리뷰 (기본값)** — 아무것도 하지 않아도 됩니다. 되돌리기: `scripts/configure.sh --reset`
+**① Claude 메인 + Codex 리뷰 (기본값)** — 아무것도 하지 않아도 됩니다. 되돌리기: `.harness/models.local.env`를 지운다
 
 **② Claude 메인 + Antigravity(agy) 리뷰**
 ```bash
@@ -82,7 +82,6 @@ ROLE_REVIEW="claude/<모델 ID>:high"
 |---|---|---|
 | `DISPATCH_INLINE_BYTES` | 32768 (≈8~10K 토큰) | diff 인라인 첨부 예산. 넘으면 핵심 파일만 골라 첨부(5절) |
 | `DISPATCH_INLINE_MAX` | 300줄 | 이 줄 수 이하 diff는 통째로 첨부 |
-| `DISPATCH_THINKING` | (없음) | thinking 강제. 지정하면 작은 diff의 자동 `low` 조정도 끕니다 |
 | `REVIEW_USAGE=0` | 1 | 리뷰어 사용량 기록(`reviewer-usage.jsonl`) 끄기 |
 | `MODE_<provider>` | 어댑터 기본 | 권한 모드 지정(전체 권한·bypass는 어댑터가 다시 거부) |
 | `STALE_MIN` | 30 | `review-status.sh`가 미도착을 `!!`로 표시하는 분 |

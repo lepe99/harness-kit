@@ -33,7 +33,6 @@
 | `pre-commit 훅이 키트 검사를 부르지 않음` | 훅 미연결 | 사용자에게 `git config core.hooksPath .githooks`를 요청한다. husky 등 기존 훅이 있으면 그 pre-commit 끝에 `.githooks/pre-commit \|\| exit 1` 추가를 제안한다 |
 | `시크릿 점검 FAIL·WARN` | 권한·유출·누락 | `scripts/env-check.sh`로 항목을 본다. 권한은 `chmod 600 <시크릿 파일>`(폴더 700), 누락 키는 사용자에게 값 입력을 요청한다 |
 | `Claude deny 규칙에 … 없음` | 시크릿·`.env` 차단 누락 | 사용자에게 `.claude/settings.json`(또는 `.claude/settings.local.json`·`~/.claude/settings.json`) `permissions.deny`에 `"Read(**/.env)"`·`"Read(~/.config/harness/secrets/**)"` 추가를 제안한다(에이전트가 직접 고치지 않는다) |
-| `시크릿 파일이 ../.secrets/에 있음` | 옛 기본 위치라 `deny`가 닿지 않음 | 경고에 나온 `mv` 명령을 사용자에게 안내한다(에이전트가 시크릿 파일을 옮기지 않는다) |
 | `교차 리뷰 CLI '<이름>'가 없음` | 기본 리뷰어 CLI 미설치 | `scripts/configure.sh --review <설치된 다른 벤더>/default:medium` (예: `antigravity/default:medium`) |
 | `리뷰어가 메인과 같은 벤더` | 교차 검증 아님 | `scripts/configure.sh --main <메인> --review <다른 벤더 슬롯>`. 확인: `scripts/configure.sh --show` |
 | `harness.conf 미설정` | 검사 명령 없음 | 스택에 맞는 `LINT_CMD`·`TEST_CMD`를 `harness.conf`에 적는다(비워 둬도 통과하지만 검사가 돌지 않는다) |
@@ -45,7 +44,7 @@
 ### 3-2. `scripts/dispatch.sh` 실패
 | 메시지 | 해결 |
 |---|---|
-| `cli: 지원하지 않는 프로바이더`·`gemini 슬롯은 지원 종료` | 슬롯을 `claude/…`·`codex/…`·`antigravity/<model>`로: `scripts/configure.sh --review antigravity/default:medium` |
+| `cli: 지원하지 않는 프로바이더` | 슬롯을 `claude/…`·`codex/…`·`antigravity/<model>`로: `scripts/configure.sh --review antigravity/default:medium` |
 | `antigravity(agy) 리뷰어는 jq가 필요함` | 사용자에게 `jq` 설치를 요청하거나 다른 벤더 리뷰어로 바꾼다(`scripts/configure.sh --review codex/default:medium` 등) |
 | `<ID> 는 이미 진행 중` | 결과가 안 오면 `RETRY=1 scripts/dispatch.sh …`로 한 번만 다시 띄운다 |
 | `결과가 이미 있음` | 다른 ID(예: `T03b`)를 쓴다 |
@@ -91,6 +90,6 @@
 | 그 밖의 증상 | 키트 `experimental/guides/decider-and-metrics.md` |
 
 ## 4. 설정 되돌리기·업데이트
-- 개인 설정을 팀 기본값으로: `scripts/configure.sh --reset` (`.harness/.bak/<시각>/`에 백업).
+- 개인 설정을 팀 기본값으로: `.harness/models.local.env`를 지운다(필요하면 먼저 복사해 둔다).
 - 키트 업데이트: 사용자가 키트 폴더에서 `install.sh <프로젝트> --update`를 실행한다. 바뀐 키트 파일은 `.harness/.bak/<시각>/`에 백업된다(gitignore).
 - 예전 버전 업데이트가 남긴 `*.bak` 파일은 내용 확인 후 지운다(커밋하지 않는다).

@@ -21,7 +21,7 @@
 ## 어떻게 돌아가나요?
 
 설치가 끝나면 AI CLI가 하네스 규칙(`AGENTS.md` + `.harness/HARNESS.md`)을 자동으로 읽고, **에이전트가 스스로 스크립트를 실행하며 일합니다.** 사람이 커밋마다 명령을 직접 칠 필요는 없습니다.
-(Claude Code → `CLAUDE.md` 자동 로드 / Codex · Antigravity CLI(agy) → `AGENTS.md` 자동 로드 · Gemini CLI는 지원 종료)
+(Claude Code → `CLAUDE.md` 자동 로드 / Codex · Antigravity CLI(agy) → `AGENTS.md` 자동 로드)
 
 | 누가 | 하는 일 |
 |---|---|
@@ -187,7 +187,7 @@ scripts/dispatch.sh review PR-order main..HEAD
 | **`scripts/dispatch.sh`** | 커밋 직후 · 보조 작업 | `review <ID> <A..B> ["참고"]` 교차 리뷰, `task <ID> "<지시>"`(`--fast`), `audit FINAL` |
 | **`scripts/review-status.sh`** | 태스크 사이 | 도착한 판정·BLOCKER/MAJOR·승격 후보 요약 (`--done <ID>`, `--drop <ID>`) |
 | **`scripts/doctor.sh`** | 설치 후 · 이상할 때 | 키트 버전·빈칸·훅·시크릿·교차 리뷰 CLI(버전 포함)·외부 스킬 한 화면 진단 (`--cli`) |
-| `scripts/configure.sh` | 벤더·리뷰어 변경 | 개인 설정 1줄 변경 (`--show`, `--dry-run`, `--reset`) |
+| `scripts/configure.sh` | 벤더·리뷰어 변경 | 개인 설정 1줄 변경 (`--show`, `--dry-run`) |
 | `scripts/verify.sh` | 기능 완료 · PR 전 | 런타임 검증 실행 + 증거(`summary.md`) 저장 |
 
 <details>
@@ -290,10 +290,9 @@ scripts/env-check.sh && scripts/run-local.sh ./gradlew bootRun
 ```
 
 <details>
-<summary>보안 한계 · 옛 위치에서 옮기기 · 업데이트 범위 · 커밋할 파일</summary>
+<summary>보안 한계 · 업데이트 범위 · 커밋할 파일</summary>
 
 - **보안 한계**: 1층은 실수 방지용입니다. 인터프리터·`source`·리다이렉션을 거친 간접 읽기는 막지 못하므로, 실제 방어선은 0층(값이 작업 트리 밖에 있음)과 `AGENTS.md` 4절 규칙입니다. Claude Code는 `deny`의 `../` 상대 경로를 적용하지 않으므로, 시크릿 파일은 `~/`나 절대 경로(`//`)로 적을 수 있는 위치에 둡니다. 기존 `.claude/settings.json`이 있다면 `deny` 항목을 직접 합치세요.
-- **옛 위치(`../.secrets/<repo>.env`, v4.4 이하 기본값)**: 읽기 대체 경로로만 남아 있고, `deny`가 닿지 않습니다. `env-check.sh`·`doctor.sh`가 옮기는 명령을 알려 줍니다: `mkdir -p ~/.config/harness/secrets && chmod 700 ~/.config/harness/secrets && mv ../.secrets/<repo>.env ~/.config/harness/secrets/`.
 - **업데이트(`install.sh . --update`)**: 키트 소유 파일(`scripts/` 중 `smoke.d/` 제외, `.githooks/`, `.harness/HARNESS.md`·`TROUBLESHOOTING.md`·`VERSION`, 기본 템플릿 4개, 설치된 팩 `app`·`monorepo`의 스크립트)만 `.harness/.bak/<시각>/`에 백업 후 갱신합니다. 사용자 파일(`AGENTS.md`·`harness.conf`·`NEXT.md`·`models.env`·`models.local.env`·`.claude/settings.json`·`.env.example`·`smoke.d/`)은 건드리지 않습니다. v4.5.0에서 `experimental/`로 옮긴 스크립트는 지우지 않고 안내만 합니다.
 - **커밋할 파일**: `AGENTS.md`·`CLAUDE.md`·`harness.conf`·`.harness/models.env`·`.harness/templates/`·`.env.example`·`.githooks/`·`.claude/settings.json`(리뷰어가 worktree에서 읽습니다). `AGENTS.md`는 150줄 이내로 관리합니다(`doctor.sh` 기준).
 

@@ -151,7 +151,6 @@ load_models() {
   [[ -f $HARNESS/models.local.env ]] && source "$HARNESS/models.local.env"
   eval "$_saved"
   MAIN_VENDOR=${MAIN_VENDOR:-claude}
-  [[ $MAIN_VENDOR == gemini ]] && MAIN_VENDOR=antigravity   # Gemini CLI는 지원 종료 → Antigravity(agy)
   ORCH_BACKEND=${ORCH_BACKEND:-cli}
   DECIDER_PROVIDER=${DECIDER_PROVIDER:-none}
   DECIDER_TIMEOUT_SEC=${DECIDER_TIMEOUT_SEC:-5}
@@ -160,13 +159,13 @@ load_models() {
 }
 
 # slot_vendor <슬롯>: 교차 검증 기준 벤더(claude | codex | antigravity | <provider>). "<provider>/<model>[:<thinking>]"
-#   antigravity(agy)는 다른 회사 모델도 띄우므로 모델 이름으로 claude·gpt를 가린다. 예전 gemini·google 슬롯은 antigravity로 본다.
+#   antigravity(agy)는 다른 회사 모델도 띄우므로 모델 이름으로 claude·gpt를 가린다.
 slot_vendor() {
   local p=${1%%/*} m=${1#*/}
   case $p in
     claude|anthropic) echo claude; return ;;
     codex|openai) echo codex; return ;;
-    antigravity|agy|gemini|google)
+    antigravity|agy)
       case $m in *claude*) echo claude ;; *gpt*|*codex*) echo codex ;; *) echo antigravity ;; esac; return ;;
   esac
   case $m in *claude*) echo claude ;; *gpt*|*codex*) echo codex ;; *gemini*) echo antigravity ;; *) echo "$p" ;; esac
@@ -221,29 +220,22 @@ json_str() {
 
 repo_name() { basename "$ROOT"; }
 # 기본 위치는 ~/.config/harness/secrets/<repo>.env — Claude Code deny(`~/` 표기)가 실제로 막는 위치다.
-# 옛 기본 위치 ../.secrets/<repo>.env는 읽기 대체 경로로만 남는다(Claude Code가 deny의 `../` 상대 표기를 적용하지 않음, v4.5.0 실측).
 secret_home_file()   { echo "${XDG_CONFIG_HOME:-$HOME/.config}/harness/secrets/$(repo_name).env"; }
-secret_legacy_file() { echo "$(dirname "$ROOT")/.secrets/$(repo_name).env"; }
 # secret_file: 존재하는 시크릿 파일 경로(우선순위 순). 없으면 기본 위치를 돌려준다.
 secret_file() {
   local c
-  for c in "${HARNESS_SECRET_FILE:-}" "$(secret_home_file)" "$(secret_legacy_file)" "$ROOT/.env"; do
+  for c in "${HARNESS_SECRET_FILE:-}" "$(secret_home_file)" "$ROOT/.env"; do
     [[ -n $c && -f $c ]] && { echo "$c"; return 0; }
   done
   echo "${HARNESS_SECRET_FILE:-$(secret_home_file)}"
 }
-# secret_target: 새로 쓸 시크릿 파일 위치(저장소 밖). 옛 위치(../.secrets/)에는 새로 만들지 않는다.
+# secret_target: 새로 쓸 시크릿 파일 위치(저장소 밖).
 secret_target() { echo "${HARNESS_SECRET_FILE:-$(secret_home_file)}"; }
-# secret_deny_warnings: 시크릿 파일이 Claude Code deny 범위(~/.config/harness/secrets/) 밖에 있으면 이유와 옮기는 명령을 한 줄씩 출력한다.
+# secret_deny_warnings: 시크릿 파일이 Claude Code deny 범위(~/.config/harness/secrets/) 밖에 있으면 이유를 한 줄 출력한다.
 secret_deny_warnings() {
-  local leg home f; leg=$(secret_legacy_file); home=$(secret_home_file); f=$(secret_file)
-  if [[ -f $leg && $f == "$leg" ]]; then
-    echo "시크릿 파일이 ../.secrets/에 있음 — Claude Code deny는 \`../\` 경로를 막지 못한다 → ~/.config/harness/secrets/로 옮긴다: mkdir -p \"$(dirname "$home")\" && chmod 700 \"$(dirname "$home")\" && mv \"$leg\" \"$home\""
-  elif [[ -f $leg ]]; then
-    echo "옛 시크릿 파일 $leg 이 남아 있음(쓰이지 않음, deny도 못 막음) → 값을 옮겼는지 확인하고 지운다"
-  fi
+  local f; f=$(secret_file)
   case $f in
-    "$ROOT/.env"|"$leg") ;;
+    "$ROOT/.env") ;;
     "$HOME/.config/harness/secrets/"*) ;;
     *) [[ -f $f ]] && echo "시크릿 파일($f)이 Claude Code deny 범위(~/.config/harness/secrets/) 밖 — 에이전트 Read를 막지 못한다. 기본 위치를 쓰거나 개인 설정(~/.claude/settings.json)에 Read(//<절대 경로>) deny를 추가한다" ;;
   esac

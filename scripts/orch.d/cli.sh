@@ -9,7 +9,6 @@
 #   antigravity/<model>  agy(Antigravity CLI, 별칭 슬롯 agy/<model>) --mode plan --sandbox + 설정으로 읽기 명령만 허용(_AGY_SETTINGS)
 #                   plan 모드 = 작업 폴더 쓰기·허용 목록 밖 명령을 비대화형에서 거부(기본 모드는 쓰기·명령이 실행되므로 쓰지 않는다).
 #                   프롬프트는 --input-format stream-json으로 표준 입력에 넘긴다(-p 텍스트 모드는 표준 입력을 읽지 않는다). jq 필요
-#   gemini/<model>  지원 종료(Gemini CLI deprecated) → antigravity/<model>로 바꾼다
 # <model>이 default면 --model/-m을 넘기지 않는다(각 CLI의 기본·구독 모델. 모델 ID가 낡아 실패하는 일을 막는다).
 # thinking: claude·agy는 --effort(low~max), codex는 -c model_reasoning_effort
 # 상태: .harness/reviews/.pids/<ID> = 실행기(래퍼) PID<TAB>PGID<TAB>명령 표지, 로그: .harness/reviews/.logs/<ID>.log
@@ -39,8 +38,7 @@ orch_mode() {
     claude) echo dontAsk ;;
     codex) echo read-only ;;
     antigravity|agy) echo plan ;;
-    gemini) echo "cli: gemini 슬롯은 지원 종료(Gemini CLI deprecated) — models.local.env의 ROLE_* 를 antigravity/<model>(agy)로 바꾼다" >&2; return 1 ;;
-    *) return 1 ;;
+    *) echo "cli: 지원하지 않는 프로바이더 '$1' (claude | codex | antigravity). models.local.env의 ROLE_* 슬롯을 바꾼다" >&2; return 1 ;;
   esac
 }
 
@@ -110,7 +108,6 @@ orch_run() {
         case $think in low|medium|high|xhigh|max) argv+=(--effort "$think"); think_used=1 ;; esac
       fi
       argv+=(-p ""); how=agy-json ;;   # -p는 값을 받는 옵션이라 빈 값을 준다(프롬프트는 표준 입력)
-    gemini) echo "cli: gemini 슬롯은 지원 종료(Gemini CLI deprecated) — models.local.env의 ROLE_* 를 antigravity/<model>(agy)로 바꾼다" >&2; return 1 ;;
     *) echo "cli: 지원하지 않는 프로바이더 '$provider' (claude | codex | antigravity). models.local.env의 ROLE_* 슬롯을 바꾼다" >&2; return 1 ;;
   esac
   command -v "${argv[0]}" >/dev/null || { echo "cli: ${argv[0]} CLI가 설치돼 있지 않음" >&2; return 1; }

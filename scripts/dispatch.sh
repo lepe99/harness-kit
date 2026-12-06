@@ -8,7 +8,7 @@
 # 에이전트는 대상 커밋을 체크아웃한 별도 worktree에서 돈다. 메인의 미커밋 변경이 보이지 않고, 메인 작업 트리를 건드릴 수 없다.
 # 슬롯 형식: "<provider>/<model>:<thinking>". 메인과 같은 벤더의 리뷰 슬롯은 ROLE_REVIEW_FALLBACK으로 바꾼다(교차 모델 검증).
 # 환경변수: DRY_RUN=1(프롬프트만 출력), RETRY=1(미도착 작업 재실행),
-#          DISPATCH_THINKING(thinking 강제, 자동 조정 끔), DISPATCH_INLINE_MAX(diff 인라인 상한, 기본 300줄),
+#          DISPATCH_INLINE_MAX(diff 인라인 상한, 기본 300줄),
 #          DISPATCH_INLINE_BYTES(인라인 바이트 상한, 기본 32768 ≈ 8~10K 토큰. 넘는 diff는 핵심 파일만 이 안에 골라 넣는다. lockfile·minified는 본문에서 뺌),
 #          MODE_<provider>(권한 모드. 기본값은 scripts/orch.d/<ORCH_BACKEND>.sh 의 orch_mode).
 # experimental(키트 experimental/README.md): --auto·AUTO_ROUTE=1(gate-commit.sh로 리뷰 강도 결정), 의사결정 레이어 섀도 기록.
@@ -152,8 +152,6 @@ fi
 PROVIDER_MODEL=$SLOT; THINK=""
 tail_part=${SLOT##*/}
 if [[ $tail_part == *:* ]]; then THINK=${SLOT##*:}; PROVIDER_MODEL=${SLOT%:*}; fi
-EXPLICIT_THINK=${DISPATCH_THINKING:-}
-[[ -n $EXPLICIT_THINK ]] && THINK=$EXPLICIT_THINK
 PROVIDER=${PROVIDER_MODEL%%/*}
 
 SHA=$(git rev-parse --short "$COMMIT^{commit}") || die "커밋을 찾을 수 없음: $COMMIT"
@@ -175,7 +173,7 @@ if [[ $MODE == review ]]; then
     reason=$(printf '%s' "$route" | sed -nE 's/.*"reason"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)".*/\1/p')
     case $tier in
       skip) echo "리뷰 생략($ID): $reason"; exit 0 ;;
-      low|medium|high) [[ -n $EXPLICIT_THINK ]] || THINK=$tier ;;
+      low|medium|high) THINK=$tier ;;
       *) echo "경고: gate-commit 결과를 해석하지 못함 — 슬롯 기본값으로 리뷰" >&2 ;;
     esac
     if printf '%s' "$route" | grep -qE '"touches_contract"[[:space:]]*:[[:space:]]*true' && [[ $REFS != *"AGENTS.md 0절"* ]]; then
@@ -189,7 +187,7 @@ if [[ $MODE == review ]]; then
 
   changed=$(git diff --numstat "$RANGE" | awk '{ if ($1 != "-") a += $1; if ($2 != "-") d += $2 } END { print a + d + 0 }')
   # 작은 diff는 thinking을 낮춘다(명시 지정·자동 라우팅 결과가 없을 때만)
-  if (( changed <= 40 )) && [[ -z $EXPLICIT_THINK && $AUTO != 1 ]]; then THINK=low; fi
+  if (( changed <= 40 )) && [[ $AUTO != 1 ]]; then THINK=low; fi
   # 인라인 판단은 lockfile·minified를 뺀 본문 기준(줄 수 + 바이트). 뺀 파일은 stat에 남고 이름을 따로 알린다
   noise=$(comm -23 <(git diff --name-only "$RANGE" | sort) <(git diff --name-only "$RANGE" -- . "${DIFF_NOISE[@]}" | sort) | tr '\n' ' ')
   inl=$(git diff --numstat "$RANGE" -- . "${DIFF_NOISE[@]}" | awk '{ if ($1 != "-") a += $1; if ($2 != "-") d += $2 } END { print a + d + 0 }')
