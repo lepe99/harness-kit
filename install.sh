@@ -26,7 +26,7 @@ TAB=$'\t'
 # 프로젝트로 복사하지 않는 키트 루트 항목(키트 안내문·설치기·자체 테스트·CI)
 EXCL_TOP="README.md CHANGELOG.md LICENSE CONTRIBUTING.md install.sh .gitignore packs experimental tests examples guides .github .git"
 # 키트 폴더에서 스크립트를 돌려 생긴 실행 산출물·개인 파일(키트 .gitignore와 같은 목록). 시크릿·개인 설정이 프로젝트로 넘어가지 않게 복사하지 않는다
-RUNTIME_EX=".env .env.* .harness/models.local.env .harness/metrics .harness/check.log .harness/test.log .harness/smoke .harness/verify .harness/stacks.conf .harness/reviews/.pending .harness/reviews/.logs .harness/reviews/*.md .harness/reviews/done/*.md .harness/.bak reports"
+RUNTIME_EX=".env .env.* .harness/models.local.env .harness/metrics .harness/check.log .harness/test.log .harness/smoke .harness/verify .harness/stacks.conf .harness/reviews/.pending .harness/reviews/.logs .harness/reviews/*.md .harness/reviews/done/*.md .harness/.bak .harness/.gate reports"
 # 예전 버전에 있다가 없어진 키트 파일 (--update 때 .harness/.bak/<시각>/<경로>로 옮긴다)
 REMOVED_FILES="scripts/neon.sh scripts/probe.sh .claude/agents/runner.md .claude/agents/researcher.md"
 # v4.5.0에 코어에서 experimental/로 옮긴 파일 (--update는 지우지 않고 안내만 한다 — 쓰고 있을 수 있다)
@@ -43,6 +43,7 @@ IGNORE_LINES='.env
 .harness/check.log
 .harness/models.local.env
 .harness/.bak/
+.harness/.gate/
 .DS_Store'
 
 # ── 인자 ──────────────────────────────────────────────────────────
@@ -122,7 +123,7 @@ core_files() {
     case $f in
       .env.example) ;;
       .env|.env.*|.harness/models.local.env|.harness/metrics/*|.harness/check.log|.harness/test.log|.harness/smoke/*|.harness/verify/*) continue ;;
-      .harness/stacks.conf|.harness/reviews/.pending|.harness/reviews/.logs/*|.harness/reviews/*.md|.harness/.bak/*|reports/*|*.bak) continue ;;
+      .harness/stacks.conf|.harness/reviews/.pending|.harness/reviews/.logs/*|.harness/reviews/*.md|.harness/.bak/*|.harness/.gate/*|reports/*|*.bak) continue ;;
     esac
     printf '%s\n' "$f"
   done | LC_ALL=C sort
@@ -206,7 +207,11 @@ if (( ! UPDATE )) && [[ -n $CHANGED ]]; then
     note "프로젝트에 키트와 이름이 같은 파일이 있어 키트 버전을 복사하지 않았다: $(printf '%s' "$CHANGED" | tr '\n' ' ')— 하네스가 이 파일을 부르므로 이름을 바꾸거나 내용을 합친다."
   fi
 fi
-(( HAD_CLAUDE_SETTINGS )) && note "기존 .claude/settings.json을 보존했다 → 키트 $KIT/.claude/settings.json 의 permissions.deny 항목을 직접 합친다."
+if (( HAD_CLAUDE_SETTINGS )); then
+  note "기존 .claude/settings.json을 보존했다 → 키트 $KIT/.claude/settings.json 의 permissions.deny 항목을 직접 합친다."
+  grep -q 'stop-gate.sh' "$T/.claude/settings.json" 2>/dev/null \
+    || note "검사 게이트 훅(Claude)이 연결되지 않았다 → 키트 .claude/settings.json 의 hooks(SessionStart·Stop)와 deny 2줄(Edit(.codex/hooks.json)·Edit(.agents/hooks.json))을 합친다."
+fi
 if (( UPDATE )); then
   moved=""; for f in $MOVED_EXPERIMENTAL; do [[ -e $T/$f ]] && moved="$moved $f"; done
   [[ -z $moved ]] || note "v4.5.0부터 코어가 아닌 파일(키트 experimental/):${moved} — 업데이트하지 않는다. 쓰지 않으면 지우고, 쓰면 키트 experimental/README.md를 본다."
@@ -430,9 +435,11 @@ else
   echo "[.gitignore] $(printf '%s\n' "$missing" | grep -c .)줄 추가"
 fi
 
-if (( ! DRY )) && git -C "$T" rev-parse --is-inside-work-tree >/dev/null 2>&1 && [[ -f $T/.claude/settings.json ]] \
-   && git -C "$T" check-ignore -q --no-index .claude/settings.json; then
-  note ".gitignore가 .claude/settings.json을 제외한다 — 시크릿 deny 규칙이 커밋되지 않아 팀·리뷰어와 공유되지 않는다 → .gitignore에 !.claude/settings.json 을 추가한다."
+if (( ! DRY )) && git -C "$T" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  for f in .claude/settings.json .codex/hooks.json .agents/hooks.json; do
+    [[ -f $T/$f ]] && git -C "$T" check-ignore -q --no-index "$f" \
+      && note ".gitignore가 $f 을 제외한다 — 시크릿 deny 규칙·검사 게이트 훅이 커밋되지 않아 팀·리뷰어와 공유되지 않는다 → .gitignore에 !$f 을 추가한다."
+  done
 fi
 
 # ── 6. Git 훅 연결 (기존 훅 보호) ──────────────────────────────────

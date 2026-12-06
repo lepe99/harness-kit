@@ -2,7 +2,7 @@
 # 하네스 상태 진단(읽기 전용, 0토큰): 설치·초기 세팅이 끝났는지 한 화면으로 본다. 값은 출력하지 않는다.
 #   scripts/doctor.sh          전체 점검
 #   scripts/doctor.sh --cli    교차 리뷰 CLI 점검만(install.sh가 설치 끝에 부른다)
-# 항목: AGENTS.md 빈칸·크기 / harness.conf·stacks.conf 명령 / pre-commit 훅 / 시크릿(scripts/env-check.sh 요약)
+# 항목: AGENTS.md 빈칸·크기 / harness.conf·stacks.conf 명령 / pre-commit 훅 / 검사 게이트 훅 / 시크릿(scripts/env-check.sh 요약)
 #       / 역할 슬롯의 CLI 설치·버전·교차 벤더 / (켰을 때만) experimental 의사결정 레이어 / 외부 스킬(충돌·검증 스킬 미연결·리뷰어 스킬 부담, 감지만)
 # WARN·FAIL이 있으면 마지막에 문제 해결 가이드(.harness/TROUBLESHOOTING.md) 경로를 한 줄 덧붙인다.
 # 표시: [OK] [WARN] [FAIL] [INFO]. FAIL(env-check FAIL)이 있으면 exit 1, 그 외 0. jq·외부 CLI 없이 동작한다.
@@ -49,6 +49,7 @@ check_cli() {
     return
   fi
   info "설치된 에이전트 CLI: ${installed:-없음} (메인: $MAIN_VENDOR)"
+  [[ $MAIN_VENDOR == codex ]] && info "Codex 메인: 검사 게이트 훅(.codex/hooks.json)은 이 프로젝트를 신뢰하고 /hooks에서 한 번 승인해야 돈다"
   if [[ -n $installed ]]; then
     local vers=""
     for c in $installed; do vers="${vers:+$vers · }$c $(cli_version "$c")"; done
@@ -138,9 +139,25 @@ else
   warn "Git 저장소가 아님 — git init 후 git config core.hooksPath .githooks"
 fi
 
+# 3-1. 검사 게이트 훅 (scripts/stop-gate.sh — 벤더 프로젝트 훅이 부른다)
+gate_off=""
+grep -qsF 'stop-gate.sh claude stop' .claude/settings.json || gate_off="$gate_off claude(.claude/settings.json)"
+for f in codex:.codex/hooks.json agy:.agents/hooks.json; do
+  grep -qsF "stop-gate.sh ${f%%:*} start" "${f#*:}" && grep -qsF "stop-gate.sh ${f%%:*} stop" "${f#*:}" || gate_off="$gate_off ${f%%:*}(${f#*:})"
+done
+if [[ ! -x $ROOT/scripts/stop-gate.sh ]]; then warn "scripts/stop-gate.sh 없음 — install.sh --update"
+elif [[ -n $gate_off ]]; then warn "검사 게이트 미연결:$gate_off → 키트의 같은 파일에서 hooks(SessionStart·Stop)를 합친다"
+else ok "검사 게이트 훅 연결됨 (claude·codex·agy)"; fi
+if [[ -s $HARNESS/.gate/error.log ]]; then
+  warn "검사 게이트 내부 오류 $(grep -c . "$HARNESS/.gate/error.log")건(오류 때는 막지 않고 통과시켰다) — 최근: $(tail -1 "$HARNESS/.gate/error.log" | cut -c1-160) (.harness/.gate/error.log)"
+fi
+
 # 4. 시크릿 (env-check.sh 요약. 이름·경로만 나온다)
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && [[ -f $ROOT/.claude/settings.json ]] && git check-ignore -q --no-index .claude/settings.json; then
-  warn ".claude/settings.json이 .gitignore로 제외됨 — 시크릿 deny 규칙이 커밋되지 않아 팀·리뷰어와 공유되지 않는다 → .gitignore에 !.claude/settings.json 추가"
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  for f in .claude/settings.json .codex/hooks.json .agents/hooks.json; do
+    [[ -f $ROOT/$f ]] && git check-ignore -q --no-index "$f" \
+      && warn "${f}이 .gitignore로 제외됨 — 시크릿 deny 규칙·검사 게이트 훅이 커밋되지 않아 팀·리뷰어와 공유되지 않는다 → .gitignore에 !$f 추가"
+  done
 fi
 while IFS= read -r m; do [[ -n $m ]] && warn "$m"; done < <(secret_deny_warnings)
 if [[ -x $ROOT/scripts/env-check.sh ]] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then

@@ -11,11 +11,37 @@
       "Edit(~/.config/harness/secrets/**)",
       "Edit(.githooks/**)",
       "Edit(.claude/settings*.json)",
+      "Edit(.codex/hooks.json)",
+      "Edit(.agents/hooks.json)",
       "Bash(git commit *--no-verify*)",
       "Bash(git commit -n*)",
       "Bash(git config core.hooksPath*)",
       "Bash(git add -f *)",
       "Bash(git add --force *)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'for d in \"$CLAUDE_PROJECT_DIR\" . .. \"$(git rev-parse --show-toplevel 2>/dev/null)\"; do [ -x \"$d\"/scripts/stop-gate.sh ] && exec \"$d\"/scripts/stop-gate.sh claude start; done; exit 0'",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'for d in \"$CLAUDE_PROJECT_DIR\" . .. \"$(git rev-parse --show-toplevel 2>/dev/null)\"; do [ -x \"$d\"/scripts/stop-gate.sh ] && exec \"$d\"/scripts/stop-gate.sh claude stop; done; exit 0'",
+            "timeout": 30
+          }
+        ]
+      }
     ]
   }
 }

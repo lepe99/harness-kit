@@ -1,0 +1,18 @@
+{
+  "harness-gate": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "sh -c 'for d in . .. \"$(git rev-parse --show-toplevel 2>/dev/null)\"; do [ -x \"$d\"/scripts/stop-gate.sh ] && exec \"$d\"/scripts/stop-gate.sh agy start; done; exit 0'",
+        "timeout": 30
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "sh -c 'for d in . .. \"$(git rev-parse --show-toplevel 2>/dev/null)\"; do [ -x \"$d\"/scripts/stop-gate.sh ] && exec \"$d\"/scripts/stop-gate.sh agy stop; done; echo {}'",
+        "timeout": 30
+      }
+    ]
+  }
+}

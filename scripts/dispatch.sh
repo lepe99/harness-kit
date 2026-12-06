@@ -260,6 +260,8 @@ if [[ $MODE == task ]]; then
     || { git worktree remove --force "$WT"; die_guide "완료 리뷰를 worktree로 복사하지 못함"; }
 fi
 
+# 검사 게이트 훅(scripts/stop-gate.sh)은 HARNESS_ROLE이 있으면 바로 허용한다 — 리뷰어 worktree에서도 커밋된 훅이 돈다(v4.6 실측)
+if [[ $MODE == task ]]; then export HARNESS_ROLE=worker; else export HARNESS_ROLE=reviewer; fi
 AGENT=$(orch_run "$ID $MODE ($PROVIDER_MODEL)" "$PROVIDER_MODEL" "$AGENT_MODE" "$THINK" "$WT" "harness=$ID" "$PROMPT" "$OUT") \
   || { git worktree remove --force "$WT"; die_guide "$ORCH_NAME 실행 실패"; }
 [[ -n $AGENT ]] || { git worktree remove --force "$WT"; die_guide "$ORCH_NAME 가 agent ID를 돌려주지 않음"; }

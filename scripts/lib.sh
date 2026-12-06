@@ -176,6 +176,19 @@ slot_cli() { case ${1%%/*} in claude|anthropic) echo claude ;; codex|openai) ech
 
 # kit_version: 설치된 키트 버전(.harness/VERSION 첫 줄). 없으면 unknown
 kit_version() { local v=""; [[ -f $HARNESS/VERSION ]] && v=$(head -1 "$HARNESS/VERSION" | tr -d '[:space:]'); echo "${v:-unknown}"; }
+# tree_fingerprint: 작업 트리 지문(git 트리 해시). 커밋과 무관하게 파일 내용만 본다. .harness/·*.md는 뺀다(문서만 바꾸면 그대로).
+#   실제 인덱스는 건드리지 않는다: 인덱스 사본(없으면 빈 인덱스)에 git add -A → 제외 대상 rm --cached → write-tree. check.sh·stop-gate.sh 공용
+tree_fingerprint() {
+  local idx tmp fp rc
+  idx=$(cd "$ROOT" && git rev-parse --git-path index 2>/dev/null) || return 1
+  [[ $idx == /* ]] || idx="$ROOT/$idx"
+  tmp=$(mktemp "${TMPDIR:-/tmp}/harness-idx.XXXXXX") || return 1
+  if [[ -f $idx ]]; then cp -p "$idx" "$tmp" || { rm -f "$tmp"; return 1; }; else rm -f "$tmp"; fi   # -p: 인덱스 mtime을 지켜야 git이 같은 초에 바뀐 파일을 다시 해시한다(racy-git). 빈 파일은 git이 거부한다
+  fp=$(cd "$ROOT" && export GIT_INDEX_FILE=$tmp && git add -A -- . >/dev/null 2>&1 \
+       && git rm --cached -r -q --ignore-unmatch -- .harness ':(glob)**/*.md' >/dev/null 2>&1 && git write-tree 2>/dev/null); rc=$?
+  rm -f "$tmp"
+  (( rc == 0 )) && [[ -n $fp ]] && echo "$fp"
+}
 # claude_deny_gaps: Claude Code 차단 규칙(.claude/settings*.json·~/.claude/settings.json)에 빠진 시크릿 보호를 한 줄씩 출력한다(jq 불필요).
 #   .env는 Read(...) 규칙에서 .env로 끝나거나 .env* 인 것만 인정한다(.env.example·.env.local만 있는 경우는 빠진 것으로 본다)
 claude_deny_gaps() {

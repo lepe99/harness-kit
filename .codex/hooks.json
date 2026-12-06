@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'for d in . .. \"$(git rev-parse --show-toplevel 2>/dev/null)\"; do [ -x \"$d\"/scripts/stop-gate.sh ] && exec \"$d\"/scripts/stop-gate.sh codex start; done; exit 0'",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'for d in . .. \"$(git rev-parse --show-toplevel 2>/dev/null)\"; do [ -x \"$d\"/scripts/stop-gate.sh ] && exec \"$d\"/scripts/stop-gate.sh codex stop; done; echo {}'",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

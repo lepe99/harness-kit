@@ -19,3 +19,4 @@
 !.harness/reviews/done/.gitkeep
 reports/
 .harness/.bak/
+.harness/.gate/

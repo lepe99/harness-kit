@@ -112,7 +112,8 @@ t_install_empty() {
   check ".harness/VERSION·TROUBLESHOOTING.md 복사" test -f "$p/.harness/VERSION" -a -f "$p/.harness/TROUBLESHOOTING.md"
   check "scripts/configure.sh 복사(실행 권한)" test -x "$p/scripts/configure.sh"
   lacks "키트 자체 .gitignore 미복사" "$(cat "$p/.gitignore")" "*.bak"
-  eq ".gitignore 12줄" "$(grep -c . "$p/.gitignore")" "12"
+  eq ".gitignore 13줄" "$(grep -c . "$p/.gitignore")" "13"
+  has_line ".gitignore: .harness/.gate/" "$p/.gitignore" ".harness/.gate/"
   has_line ".gitignore: .harness/.bak/" "$p/.gitignore" ".harness/.bak/"
   eq "core.hooksPath=.githooks" "$(git -C "$p" config --get core.hooksPath)" ".githooks"
   eq "스택 미감지 → TEST_CMD 빈 값" "$(conf_get "$p" TEST_CMD)" ""
@@ -230,6 +231,9 @@ t_install_update() {
   echo "4.4.1" >"$p/.harness/VERSION"
   echo "# old" >>"$p/scripts/smoke.sh"; echo 'echo probe' >"$p/scripts/probe.sh"
   mkdir -p "$p/.claude/agents"; echo "r" >"$p/.claude/agents/runner.md"; echo 'echo jev' >"$p/scripts/decide.sh"
+  # ≤ v4.5.2: 검사 게이트 훅이 없던 설치(사용자 소유 .claude/settings.json은 덮어쓰지 않는다)
+  printf '{"permissions":{"deny":["Read(**/.env)"]}}\n' >"$p/.claude/settings.json"; rm -rf "$p/.codex" "$p/.agents" "$p/scripts/stop-gate.sh"
+  has "--update --dry-run: 새 훅 파일 예정" "$("$KIT/install.sh" "$p" --update --dry-run 2>&1)" "+ .codex/hooks.json"
   before=$(cd "$p" && cksum AGENTS.md harness.conf .harness/models.env .harness/NEXT.md .env.example .claude/settings.json scripts/smoke.d/*)
   local s1; s1=$(snap "$p")
   "$KIT/install.sh" "$p" --update --dry-run >/dev/null 2>&1
@@ -241,6 +245,9 @@ t_install_update() {
   check "--update: 설치된 팩 app의 smoke.sh도 갱신" cmp -s "$KIT/packs/app/scripts/smoke.sh" "$p/scripts/smoke.sh"
   check_not "--update: 제거된 probe.sh 정리" test -e "$p/scripts/probe.sh"
   check_not "--update: 제거된 서브에이전트 정의 정리" test -e "$p/.claude/agents/runner.md"
+  check "--update: 새 훅 파일(.codex·.agents)·stop-gate.sh 복사" test -f "$p/.codex/hooks.json" -a -f "$p/.agents/hooks.json" -a -x "$p/scripts/stop-gate.sh"
+  has "--update: Claude 게이트 훅 합치기 안내" "$out" "검사 게이트 훅(Claude)이 연결되지 않았다"
+  has "--update 뒤 doctor: Claude 게이트 미연결" "$(cd "$p" && scripts/doctor.sh 2>&1)" "검사 게이트 미연결: claude(.claude/settings.json)"
   check "--update: experimental로 옮긴 파일은 지우지 않음" test -e "$p/scripts/decide.sh"
   has "--update: experimental로 옮긴 파일 안내" "$out" "v4.5.0부터 코어가 아닌 파일"
   local kv bd; kv=$(head -1 "$KIT/.harness/VERSION")
@@ -670,6 +677,9 @@ t_secrets_location() {
   # .claude/settings.json을 gitignore하면 doctor가 경고
   printf '.claude/\n' >>"$p/.gitignore"
   has "doctor.sh: .claude/ gitignore 경고" "$(cd "$p" && scripts/doctor.sh 2>&1)" ".claude/settings.json이 .gitignore로 제외됨"
+  printf '.agents/\n' >>"$p/.gitignore"
+  has "doctor.sh: .agents/ gitignore 경고(게이트 훅)" "$(cd "$p" && scripts/doctor.sh 2>&1)" ".agents/hooks.json이 .gitignore로 제외됨"
+  has "install.sh: .agents/ gitignore 경고(게이트 훅)" "$(install_kit "$p" 2>&1)" ".gitignore가 .agents/hooks.json 을 제외한다"
 }
 
 t_extract_errors() {
@@ -1078,5 +1088,73 @@ EOF
 
 }
 
+t_stop_gate() {
+  # 검사 게이트 훅(scripts/stop-gate.sh). 입력은 S1 벤더 프로브 실측 덤프(경로만 익명화, tests/fixtures/gate/)
+  local FX="$KIT/tests/fixtures/gate" v p q out cmd fpb wt
+  sg() { local d=$1 e=$2 f=$3; shift 3; (cd "$d" && env "$@" scripts/stop-gate.sh "$v" "$e" <"$FX/$v-$f.json" 2>&1); }
+  blk() { if [[ $v == agy ]]; then echo '"decision":"continue"'; else echo '"decision":"block"'; fi; }
+  okout() { if [[ $v == claude ]]; then echo ""; else echo "{}"; fi; }
+  for v in claude codex agy; do
+    p=$(new_proj "gate-$v"); printf 'x = 1\n' >"$p/a.py"; install_kit "$p" >/dev/null 2>&1; commit_all "$p" init
+    sg "$p" start start >/dev/null
+    eq "$v: 변경 없음 → 허용" "$(sg "$p" stop stop)" "$(okout)"
+    printf 'x = 2\n' >"$p/a.py"
+    out=$(sg "$p" stop stop); has "$v: 바뀜 → 벤더 형식으로 차단" "$out" "$(blk)"
+    has "$v: 차단 이유(파일 수·check.sh)" "$out" "코드가 바뀌었다(1개 파일) → scripts/check.sh를 실행한다"
+    eq "$v: 같은 지문 재차단 없음" "$(sg "$p" stop stop)" "$(okout)"
+    printf 'x = 3\n' >"$p/a.py"
+    eq "$v: 재진입 표시 → 허용" "$(sg "$p" stop stop-reentry)" "$(okout)"
+    has "$v: 지문이 또 바뀌면 다시 1회 차단" "$(sg "$p" stop stop)" "$(blk)"
+    (cd "$p" && scripts/check.sh >/dev/null 2>&1)
+    check "$v: check.sh PASS → .harness/.gate/pass" test -s "$p/.harness/.gate/pass"
+    printf 'x = 4\n' >"$p/a.py"; (cd "$p" && scripts/check.sh >/dev/null 2>&1)
+    eq "$v: 지문 == pass → 허용" "$(sg "$p" stop stop)" "$(okout)"
+    printf '# t\n' >"$p/README.md"; printf -- '- t\n' >>"$p/.harness/NEXT.md"; commit_all "$p" docs
+    eq "$v: check PASS 뒤 README·NEXT.md 수정·커밋 → 허용" "$(sg "$p" stop stop)" "$(okout)"
+    printf 'x = 5\n' >"$p/a.py"
+    eq "$v: HARNESS_ROLE → 허용" "$(sg "$p" stop stop HARNESS_ROLE=reviewer)" "$(okout)"
+    touch "$p/.harness/.gate/disabled"; eq "$v: .gate/disabled → 허용" "$(sg "$p" stop stop)" "$(okout)"; rm -f "$p/.harness/.gate/disabled"
+    # 훅 파일의 명령 그대로(agy는 .agents/에서 돈다 — S1 실측)
+    case $v in claude) f=.claude/settings.json; d=. ;; codex) f=.codex/hooks.json; d=. ;; agy) f=.agents/hooks.json; d=.agents ;; esac
+    cmd=$(grep -F "stop-gate.sh $v stop" "$p/$f" | sed -E 's/^ *"command": "(.*)",?$/\1/; s/\\"/"/g')
+    out=$(cd "$p/$d" && sh -c "$cmd" <"$FX/$v-stop.json" 2>&1); has "$v: 훅 파일 명령으로 실행 → 차단" "$out" "$(blk)"
+    out=$(cd "$TMP" && sh -c "$cmd" <"$FX/$v-stop.json" 2>&1); eq "$v: 훅 명령 — 저장소 밖에서는 허용" "$out" "$(okout)"
+    check_not "$v: 내부 오류 없음(error.log)" test -e "$p/.harness/.gate/error.log"
+  done
+  v=codex
+  # 초기 커밋 전 빈 저장소: 인덱스가 없어도 지문을 만든다
+  p=$(new_proj gate-empty); install_kit "$p" >/dev/null 2>&1
+  sg "$p" start start >/dev/null; eq "빈 저장소: 변경 없음 → 허용" "$(sg "$p" stop stop)" "{}"
+  printf 'y\n' >"$p/b.py"; has "빈 저장소: 새 파일 → 차단" "$(sg "$p" stop stop)" '"decision":"block"'
+  check_not "빈 저장소: error.log 없음" test -e "$p/.harness/.gate/error.log"
+  # 내부 오류 → 허용 + error.log
+  mkdir -p "$TMP/badgit"; printf '#!/bin/sh\ncase "$*" in *write-tree*) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v git)" >"$TMP/badgit/git"; chmod +x "$TMP/badgit/git"
+  out=$(sg "$p" stop stop PATH="$TMP/badgit:$PATH"); eq "내부 오류 → 허용({})" "$out" "{}"
+  check "내부 오류 → .harness/.gate/error.log" test -s "$p/.harness/.gate/error.log"
+  has "doctor.sh: 게이트 내부 오류 경고" "$(cd "$p" && scripts/doctor.sh 2>&1)" "검사 게이트 내부 오류 1건"
+  # Git 저장소 아님 · .harness 없음
+  q="$TMP/ws/gate-nogit"; mkdir -p "$q"; cp -R "$p/scripts" "$q/"; mkdir -p "$q/.harness"
+  eq "Git 저장소 아님 → 허용" "$(sg "$q" stop stop)" "{}"; check_not "Git 저장소 아님: 상태 파일 없음" test -e "$q/.harness/.gate"
+  q=$(new_proj gate-noharness); cp -R "$p/scripts" "$q/"; printf 'z\n' >"$q/c.py"
+  eq ".harness 없음 → 허용" "$(sg "$q" stop stop)" "{}"
+  # linked worktree: 지문 계산과 리뷰어 즉시 허용
+  p=$(new_proj gate-wt); printf 'x = 1\n' >"$p/a.py"; install_kit "$p" >/dev/null 2>&1; commit_all "$p" init
+  wt="$TMP/ws/gate-wt-linked"; git -C "$p" worktree add -q --detach "$wt" HEAD
+  sg "$wt" start start >/dev/null; printf 'x = 9\n' >"$wt/a.py"
+  has "linked worktree: 바뀜 → 차단" "$(sg "$wt" stop stop)" '"decision":"block"'
+  check_not "linked worktree: error.log 없음" test -e "$wt/.harness/.gate/error.log"
+  fpb=$(cksum <"$p/.git/index")
+  (cd "$wt" && scripts/check.sh >/dev/null 2>&1); eq "linked worktree: 지문 계산이 원래 인덱스를 바꾸지 않음" "$(cksum <"$p/.git/index")" "$fpb"
+  eq "linked worktree: check PASS 뒤 허용" "$(sg "$wt" stop stop)" "{}"
+  rm -rf "$wt/.harness/.gate"; out=$(sg "$wt" stop stop HARNESS_ROLE=reviewer)
+  eq "리뷰어(HARNESS_ROLE) → 허용" "$out" "{}"; check_not "리뷰어: 아무것도 쓰지 않음" test -e "$wt/.harness/.gate"
+  # dispatch.sh가 리뷰어에 HARNESS_ROLE을 넘긴다
+  has "dispatch.sh: HARNESS_ROLE 전달" "$(cat "$p/scripts/dispatch.sh")" "export HARNESS_ROLE=reviewer"
+  # doctor: 연결 상태
+  has "doctor.sh: 게이트 연결됨" "$(cd "$p" && scripts/doctor.sh 2>&1)" "검사 게이트 훅 연결됨"
+  rm -f "$p/.agents/hooks.json"
+  has "doctor.sh: 게이트 미연결(agy)" "$(cd "$p" && scripts/doctor.sh 2>&1)" "검사 게이트 미연결: agy(.agents/hooks.json)"
+}
+
 # ── 실행 ───────────────────────────────────────────────────────
-run_groups t_meta t_install_empty t_install_stacks t_install_packs t_install_update t_install_hooks t_install_guard t_configure t_gates t_orch_cli t_examples t_doctor t_secrets_location t_extract_errors t_loop_guard t_dispatch_inline t_review_metrics t_antigravity
+run_groups t_meta t_stop_gate t_install_empty t_install_stacks t_install_packs t_install_update t_install_hooks t_install_guard t_configure t_gates t_orch_cli t_examples t_doctor t_secrets_location t_extract_errors t_loop_guard t_dispatch_inline t_review_metrics t_antigravity

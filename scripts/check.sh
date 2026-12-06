@@ -6,6 +6,7 @@
 # 명령은 harness.conf(LINT_CMD·ARCH_CHECK_CMD·TEST_CMD). 비운 단계는 건너뛰고 마지막 줄에 "미설정"으로 표시한다.
 # 실패: 단계마다 오류 핵심 최대 15줄(lib.sh extract_errors: 오류 → 위치 → 경고 순) + 전체 로그 경로. LINT·ARCH 로그는 .harness/check.log, TEST 로그는 기존 .harness/test.log
 #       같은 원인의 실패가 3회 연속이면 [loop-guard] 한 줄이 붙는다(scripts/loop-guard.sh, 단계별로 센다).
+# 기본 모드·--all이 PASS면 작업 트리 지문을 .harness/.gate/pass에 적는다(검사 게이트 훅 scripts/stop-gate.sh가 비교).
 # 개별 테스트만 다시 돌릴 때는 scripts/test.sh --tests ... 를 직접 쓴다.
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
@@ -89,4 +90,5 @@ sum="$sum ($(( $(date +%s) - T0 ))초)"
 [[ -n $SKIPPED ]] && sum="$sum / 생략: $(dots $SKIPPED)"
 [[ -n $UNSET ]] && sum="$sum / 미설정: $(dots $UNSET) (harness.conf)"
 echo "$sum"
+if [[ -z $FAILED && $MODE != lint ]] && fp=$(tree_fingerprint); then mkdir -p "$HARNESS/.gate" && echo "$fp" >"$HARNESS/.gate/pass"; fi
 [[ -z $FAILED ]]
