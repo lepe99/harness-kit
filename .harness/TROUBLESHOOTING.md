@@ -39,6 +39,8 @@
 | `하네스와 충돌하는 외부 스킬` | 병렬 구현·별도 세션 스킬(`swarm`·`arena`·`poteto-mode` 등) | 그 스킬을 쓰지 않는다. 제거·비활성화는 사용자에게 제안한다(에이전트가 지우지 않는다) |
 | `검증 스킬이 있지만 … 비어 있음` | `verify-*` 스킬 미연결 | 스킬의 일괄 실행 스크립트를 `harness.conf`의 `VERIFY_CMD`에 적는다 |
 | `리뷰어(codex·agy)가 읽는 전역 스킬 N개` | 리뷰 호출마다 토큰 증가 | 메인이 Claude면 외부 스킬을 `~/.claude/skills`로 옮기도록 사용자에게 제안한다. 메인이 `codex`·`agy`면 리뷰어를 `claude`로 바꾼다(`scripts/configure.sh --review claude/default:medium`) |
+| `검사 게이트 미연결: <벤더>(<파일>)` | 훅 파일에 `stop-gate.sh` SessionStart·Stop이 없음 | 키트의 같은 파일에서 `hooks`(SessionStart·Stop)를 합치도록 사용자에게 제안한다(에이전트가 훅·권한 파일을 직접 고치지 않는다) |
+| `검사 게이트 내부 오류 N건` | `stop-gate.sh` 실행 오류(그동안 게이트는 막지 않고 통과시켰다) | `.harness/.gate/error.log`의 최근 줄을 사용자에게 알린다. 원인을 고친 뒤 그 파일을 지운다 |
 | `CLI 버전: … version unknown` | 실행 실패·구버전 | 사용자에게 CLI 업데이트를 요청한다(구버전은 `--disable-slash-commands`·`--ephemeral` 등을 몰라 리뷰가 실패한다) |
 
 ### 3-2. `scripts/dispatch.sh` 실패

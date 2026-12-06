@@ -95,7 +95,7 @@ git clone --depth 1 https://github.com/lepe99/harness-kit.git ~/.cache/harness-k
 cd <내_프로젝트> && ~/.cache/harness-kit/install.sh .
 ```
 
-- **기존 파일과 Git 훅을 덮어쓰지 않습니다.** 이미 있는 `AGENTS.md`·`harness.conf`·`.env.example`·`.claude/settings.json`·기존 훅(`.husky`·`.git/hooks/`)은 보존하고 합칠 방법만 안내합니다.
+- **기존 파일과 Git 훅을 덮어쓰지 않습니다.** 이미 있는 `AGENTS.md`·`harness.conf`·`.env.example`·`.claude/settings.json`·`.codex/hooks.json`·`.agents/hooks.json`·기존 훅(`.husky`·`.git/hooks/`)은 보존하고 합칠 방법만 안내합니다.
 - 설치가 끝나면 교차 리뷰 CLI를 자동 점검합니다. 기본 리뷰어 CLI가 없으면 바꿀 설정 명령을 안내합니다.
 - **메인·리뷰어 벤더 설정**은 언제든 `scripts/configure.sh`로 바꿀 수 있습니다. 팀 설정(`.harness/models.env`)은 건드리지 않고 개인 파일(`.harness/models.local.env`, gitignore)만 안전하게 고칩니다.
   ```bash
@@ -201,6 +201,7 @@ scripts/dispatch.sh review PR-order main..HEAD
 | `scripts/run-local.sh <명령>` | 시크릿을 해당 프로세스에만 주입해 로컬 실행 |
 | `scripts/lib.sh` · `scripts/orch.sh` · `scripts/orch.d/` | 공통 함수 · 외부 에이전트 실행 어댑터(`cli`) |
 | `scripts/loop-guard.sh` | 반복 실패 감지(`check`·`test`·`verify`가 내부에서 부름) |
+| `scripts/stop-gate.sh` | 검사 게이트 훅(벤더 프로젝트 훅이 세션 시작·종료 때 부름) — [결정론적 게이트](#결정론적-게이트) |
 | `scripts/smoke.sh` · `scripts/stack-run.sh` | 웹 서버 스모크(팩 `app`) · 모노레포 스택 디스패처(팩 `monorepo`) — [도메인 팩](#도메인-팩) |
 
 </details>
@@ -222,6 +223,7 @@ scripts/dispatch.sh review PR-order main..HEAD
 `scripts/check.sh`는 `harness.conf`의 `LINT_CMD` → `ARCH_CHECK_CMD` → `scripts/test.sh`를 순서대로 돌리고 단계별 1줄만 출력합니다. 실패하면 핵심 오류 최대 15줄과 로그 경로(`.harness/check.log`, `.harness/test.log`)를 보여 주며, 비워 둔 단계는 `미설정`으로 통과합니다.
 - **오류 우선 추출**(`check`·`test`·`verify`·`smoke` 공통): ① 오류 줄 → ② `파일:줄` 위치 줄 → ③ 경고 줄 순으로 15줄을 채워 원래 순서대로 보여 줍니다. 경고가 많아도 실제 오류가 밀려나지 않고, javac `symbol:`·Rust 패닉 메시지 같은 설명 줄은 오류 줄 아래에 붙입니다(예전 방식은 `CHECK_ERR_RE`·`FAIL_RE`로 지정).
 - **반복 실패 루프 브레이커**(`loop-guard.sh`): 같은 원인의 실패가 **3회 연속**되면 `[loop-guard]` 한 줄이 붙습니다(2회는 TDD 정상 흐름이라 알리지 않음, `LOOP_GUARD_THRESHOLD`). 단계별로 집계하며 경로·줄 번호·숫자를 정규화한 서명만 저장합니다.
+- **검사 게이트 훅**(`scripts/stop-gate.sh`): `check.sh`가 통과한 뒤 코드가 바뀐 채 세션을 끝내려 하면 **한 번** 막고 `check.sh` 실행을 요구합니다(커밋은 요구하지 않음). Claude Code·Codex·agy의 프로젝트 훅(`.claude/settings.json`·`.codex/hooks.json`·`.agents/hooks.json`)이 부르며, 문서(`*.md`)·`.harness/`만 바꾼 경우는 막지 않습니다. 리뷰어·작업자(`dispatch.sh`)는 막지 않고, 내부 오류 때는 통과시키고 `.harness/.gate/error.log`에 남깁니다(`doctor.sh`가 경고). agy 메인에는 세션 시작 때 `.harness/HARNESS.md`를 넣어 줍니다(agy는 `AGENTS.md`만 자동으로 읽음). **Codex 메인은 프로젝트를 신뢰하고 `/hooks`에서 한 번 승인해야 동작합니다.**
 - **커밋 훅(`.githooks/pre-commit`)**: 비밀 파일·키 패턴·시크릿 실제 값을 fail-closed로 차단합니다. `MD_ALLOW_RE` 밖의 새 `.md`는 경고만 내고, `PRECOMMIT_LINT=1`이면 `check.sh --lint` 실패 시 커밋을 차단합니다. 커스텀 규칙을 추가할 때는 오류 메시지에 **금지 이유 + 대안**을 함께 적으세요.
 
 ## 런타임 검증
@@ -293,8 +295,8 @@ scripts/env-check.sh && scripts/run-local.sh ./gradlew bootRun
 <summary>보안 한계 · 업데이트 범위 · 커밋할 파일</summary>
 
 - **보안 한계**: 1층은 실수 방지용입니다. 인터프리터·`source`·리다이렉션을 거친 간접 읽기는 막지 못하므로, 실제 방어선은 0층(값이 작업 트리 밖에 있음)과 `AGENTS.md` 4절 규칙입니다. Claude Code는 `deny`의 `../` 상대 경로를 적용하지 않으므로, 시크릿 파일은 `~/`나 절대 경로(`//`)로 적을 수 있는 위치에 둡니다. 기존 `.claude/settings.json`이 있다면 `deny` 항목을 직접 합치세요.
-- **업데이트(`install.sh . --update`)**: 키트 소유 파일(`scripts/` 중 `smoke.d/` 제외, `.githooks/`, `.harness/HARNESS.md`·`TROUBLESHOOTING.md`·`VERSION`, 기본 템플릿 4개, 설치된 팩 `app`·`monorepo`의 스크립트)만 `.harness/.bak/<시각>/`에 백업 후 갱신합니다. 사용자 파일(`AGENTS.md`·`harness.conf`·`NEXT.md`·`models.env`·`models.local.env`·`.claude/settings.json`·`.env.example`·`smoke.d/`)은 건드리지 않습니다. v4.5.0에서 `experimental/`로 옮긴 스크립트는 지우지 않고 안내만 합니다.
-- **커밋할 파일**: `AGENTS.md`·`CLAUDE.md`·`harness.conf`·`.harness/models.env`·`.harness/templates/`·`.env.example`·`.githooks/`·`.claude/settings.json`(리뷰어가 worktree에서 읽습니다). `AGENTS.md`는 150줄 이내로 관리합니다(`doctor.sh` 기준).
+- **업데이트(`install.sh . --update`)**: 키트 소유 파일(`scripts/` 중 `smoke.d/` 제외, `.githooks/`, `.harness/HARNESS.md`·`TROUBLESHOOTING.md`·`VERSION`, 기본 템플릿 4개, 설치된 팩 `app`·`monorepo`의 스크립트)만 `.harness/.bak/<시각>/`에 백업 후 갱신합니다. 사용자 파일(`AGENTS.md`·`harness.conf`·`NEXT.md`·`models.env`·`models.local.env`·`.claude/settings.json`·`.codex/hooks.json`·`.agents/hooks.json`·`.env.example`·`smoke.d/`)은 건드리지 않습니다(없는 훅 파일만 새로 만들고, 있으면 합칠 내용을 안내합니다). v4.5.0에서 `experimental/`로 옮긴 스크립트는 지우지 않고 안내만 합니다.
+- **커밋할 파일**: `AGENTS.md`·`CLAUDE.md`·`harness.conf`·`.harness/models.env`·`.harness/templates/`·`.env.example`·`.githooks/`·`.claude/settings.json`·`.codex/hooks.json`·`.agents/hooks.json`(리뷰어가 worktree에서 읽고, 검사 게이트 훅을 팀과 공유합니다). `AGENTS.md`는 150줄 이내로 관리합니다(`doctor.sh` 기준).
 
 </details>
 
