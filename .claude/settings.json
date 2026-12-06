@@ -26,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh -c 'for d in \"$CLAUDE_PROJECT_DIR\" . .. \"$(git rev-parse --show-toplevel 2>/dev/null)\"; do [ -x \"$d\"/scripts/stop-gate.sh ] && exec \"$d\"/scripts/stop-gate.sh claude start; done; exit 0'",
+            "command": "sh -c 'for d in \"$CLAUDE_PROJECT_DIR\" . \"$(git rev-parse --show-toplevel 2>/dev/null)\"; do [ -n \"$d\" ] && [ -x \"$d\"/scripts/stop-gate.sh ] && exec \"$d\"/scripts/stop-gate.sh claude start; done; exit 0'",
             "timeout": 30
           }
         ]
@@ -37,7 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh -c 'for d in \"$CLAUDE_PROJECT_DIR\" . .. \"$(git rev-parse --show-toplevel 2>/dev/null)\"; do [ -x \"$d\"/scripts/stop-gate.sh ] && exec \"$d\"/scripts/stop-gate.sh claude stop; done; exit 0'",
+            "command": "sh -c 'for d in \"$CLAUDE_PROJECT_DIR\" . \"$(git rev-parse --show-toplevel 2>/dev/null)\"; do [ -n \"$d\" ] && [ -x \"$d\"/scripts/stop-gate.sh ] && exec \"$d\"/scripts/stop-gate.sh claude stop; done; exit 0'",
             "timeout": 30
           }
         ]

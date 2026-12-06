@@ -3,14 +3,14 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "sh -c 'for d in . .. \"$(git rev-parse --show-toplevel 2>/dev/null)\"; do [ -x \"$d\"/scripts/stop-gate.sh ] && exec \"$d\"/scripts/stop-gate.sh agy start; done; exit 0'",
+        "command": "sh -c 'for d in . \"$(git rev-parse --show-toplevel 2>/dev/null || echo ..)\"; do [ -n \"$d\" ] && [ -x \"$d\"/scripts/stop-gate.sh ] && exec \"$d\"/scripts/stop-gate.sh agy start; done; exit 0'",
         "timeout": 30
       }
     ],
     "Stop": [
       {
         "type": "command",
-        "command": "sh -c 'for d in . .. \"$(git rev-parse --show-toplevel 2>/dev/null)\"; do [ -x \"$d\"/scripts/stop-gate.sh ] && exec \"$d\"/scripts/stop-gate.sh agy stop; done; echo {}'",
+        "command": "sh -c 'for d in . \"$(git rev-parse --show-toplevel 2>/dev/null || echo ..)\"; do [ -n \"$d\" ] && [ -x \"$d\"/scripts/stop-gate.sh ] && exec \"$d\"/scripts/stop-gate.sh agy stop; done; echo {}'",
         "timeout": 30
       }
     ]

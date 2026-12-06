@@ -93,6 +93,8 @@ INTERACTIVE=0
 had() { if [[ -e $T/$1 ]]; then echo 1; else echo 0; fi; }
 HAD_CONF=$(had harness.conf)
 HAD_CLAUDE_SETTINGS=$(had .claude/settings.json)
+HAD_CODEX_HOOKS=$(had .codex/hooks.json)
+HAD_AGY_HOOKS=$(had .agents/hooks.json)
 HAD_ENV_EXAMPLE=$(had .env.example)
 HAD_AGENTS=$(had AGENTS.md)
 HAD_CLAUDE_MD=$(had CLAUDE.md)
@@ -207,11 +209,14 @@ if (( ! UPDATE )) && [[ -n $CHANGED ]]; then
     note "프로젝트에 키트와 이름이 같은 파일이 있어 키트 버전을 복사하지 않았다: $(printf '%s' "$CHANGED" | tr '\n' ' ')— 하네스가 이 파일을 부르므로 이름을 바꾸거나 내용을 합친다."
   fi
 fi
+gate_hooked() { grep -qF "stop-gate.sh $1 start" "$T/$2" 2>/dev/null && grep -qF "stop-gate.sh $1 stop" "$T/$2" 2>/dev/null; }   # 검사 게이트 훅 start·stop 둘 다
 if (( HAD_CLAUDE_SETTINGS )); then
   note "기존 .claude/settings.json을 보존했다 → 키트 $KIT/.claude/settings.json 의 permissions.deny 항목을 직접 합친다."
-  grep -q 'stop-gate.sh' "$T/.claude/settings.json" 2>/dev/null \
+  gate_hooked claude .claude/settings.json \
     || note "검사 게이트 훅(Claude)이 연결되지 않았다 → 키트 .claude/settings.json 의 hooks(SessionStart·Stop)와 deny 2줄(Edit(.codex/hooks.json)·Edit(.agents/hooks.json))을 합친다."
 fi
+(( HAD_CODEX_HOOKS )) && ! gate_hooked codex .codex/hooks.json && note "기존 .codex/hooks.json을 보존했다 → 키트 $KIT/.codex/hooks.json 의 hooks(SessionStart·Stop)를 합친다."
+(( HAD_AGY_HOOKS )) && ! gate_hooked agy .agents/hooks.json && note "기존 .agents/hooks.json을 보존했다 → 키트 $KIT/.agents/hooks.json 의 SessionStart·Stop을 합친다."
 if (( UPDATE )); then
   moved=""; for f in $MOVED_EXPERIMENTAL; do [[ -e $T/$f ]] && moved="$moved $f"; done
   [[ -z $moved ]] || note "v4.5.0부터 코어가 아닌 파일(키트 experimental/):${moved} — 업데이트하지 않는다. 쓰지 않으면 지우고, 쓰면 키트 experimental/README.md를 본다."

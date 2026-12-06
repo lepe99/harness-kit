@@ -1092,6 +1092,44 @@ t_stop_gate() {
     out=$(cd "$TMP" && sh -c "$cmd" <"$FX/$v-stop.json" 2>&1); eq "$v: 훅 명령 — 저장소 밖에서는 허용" "$out" "$(okout)"
     check_not "$v: 내부 오류 없음(error.log)" test -e "$p/.harness/.gate/error.log"
   done
+  # 훅 명령: 하네스가 없는 하위 저장소에서 상위 폴더의 다른 프로젝트 stop-gate.sh를 실행하지 않는다
+  q="$TMP/ws/gate-parent"; rm -rf "$q"; mkdir -p "$q/scripts" "$q/child"
+  printf '#!/bin/sh\necho PARENT-RAN\n' >"$q/scripts/stop-gate.sh"; chmod +x "$q/scripts/stop-gate.sh"; git -C "$q/child" init -q
+  for v in claude codex agy; do
+    case $v in claude) f=.claude/settings.json ;; codex) f=.codex/hooks.json ;; agy) f=.agents/hooks.json ;; esac
+    cmd=$(grep -F "stop-gate.sh $v stop" "$KIT/$f" | sed -E 's/^ *"command": "(.*)",?$/\1/; s/\\"/"/g')
+    out=$(cd "$q/child" && CLAUDE_PROJECT_DIR="" sh -c "$cmd" <"$FX/$v-stop.json" 2>&1)
+    eq "$v: 하위 저장소(하네스 없음) → 상위 stop-gate.sh 미실행·허용" "$out" "$(okout)"
+  done
+  # agy: 백그라운드 작업을 기다리며 멈춘 Stop(fullyIdle=false)은 막지 않는다
+  v=agy; p="$TMP/ws/gate-agy"; printf 'x = 77\n' >"$p/a.py"
+  sed 's/"fullyIdle": true/"fullyIdle": false/' "$FX/agy-stop.json" >"$TMP/agy-notidle.json"
+  rm -f "$p/.harness/.gate"/s-*; (cd "$p" && scripts/stop-gate.sh agy start <"$FX/agy-start.json" >/dev/null 2>&1); printf 'x = 78\n' >"$p/a.py"
+  eq "agy: fullyIdle=false → 허용" "$(cd "$p" && scripts/stop-gate.sh agy stop <"$TMP/agy-notidle.json" 2>&1)" "{}"
+  check_not "agy: fullyIdle=false → blocked 기록 없음" grep -q '^blocked=' "$p"/.harness/.gate/s-*
+  has "agy: 그 뒤 fullyIdle=true → 차단" "$(cd "$p" && scripts/stop-gate.sh agy stop <"$FX/agy-stop.json" 2>&1)" '"decision":"continue"'
+  # agy SessionStart: HARNESS.md를 시스템 메시지로 주입(F-30). 리뷰어(HARNESS_ROLE)·claude·codex는 출력 없음
+  out=$(cd "$p" && scripts/stop-gate.sh agy start <"$FX/agy-start.json" 2>&1)
+  has "agy start: injectSteps 시스템 메시지" "$out" '{"injectSteps":[{"systemMessage":{"systemMessage":"# HARNESS.md'
+  has "agy start: HARNESS.md 본문(줄바꿈 이스케이프)" "$out" '\n## 3. 리뷰 처리'
+  eq "agy start: 한 줄 JSON" "$(printf '%s\n' "$out" | grep -c .)" "1"
+  if command -v python3 >/dev/null; then check "agy start: 유효한 JSON" python3 -c 'import json,sys; json.loads(sys.argv[1])' "$out"; fi
+  eq "agy start: 리뷰어(HARNESS_ROLE) → 주입 없음" "$(cd "$p" && HARNESS_ROLE=reviewer scripts/stop-gate.sh agy start <"$FX/agy-start.json" 2>&1)" ""
+  eq "claude start: 주입 없음" "$(cd "$TMP/ws/gate-claude" && scripts/stop-gate.sh claude start <"$FX/claude-start.json" 2>&1)" ""
+  # 지문: 대문자 .MD 문서도 뺀다
+  v=claude; p="$TMP/ws/gate-claude"; (cd "$p" && scripts/check.sh >/dev/null 2>&1)
+  printf 'note\n' >"$p/NOTE.MD"; commit_all "$p" note-md
+  eq "지문: NOTE.MD(대문자) 추가·커밋 → 지문 그대로" "$(cd "$p" && bash -c 'source scripts/lib.sh; tree_fingerprint')" "$(cat "$p/.harness/.gate/pass")"
+  # doctor·install: Claude SessionStart 누락 → 미연결 / 기존 .codex·.agents 훅 파일 보존 + 합치기 안내
+  q=$(new_proj gate-partial); install_kit "$q" >/dev/null 2>&1
+  grep -vF 'stop-gate.sh claude start' "$q/.claude/settings.json" >"$TMP/cs.json"; cp "$TMP/cs.json" "$q/.claude/settings.json"
+  has "doctor.sh: Claude SessionStart 누락 → 미연결" "$(cd "$q" && scripts/doctor.sh 2>&1)" "검사 게이트 미연결: claude(.claude/settings.json)"
+  printf '{"hooks":{}}\n' >"$q/.codex/hooks.json"; printf '{}\n' >"$q/.agents/hooks.json"
+  out=$(install_kit "$q" 2>&1)
+  has "install.sh: Claude 훅 일부 누락 → 합치기 안내" "$out" "검사 게이트 훅(Claude)이 연결되지 않았다"
+  has "install.sh: 기존 .codex/hooks.json 보존 안내" "$out" "기존 .codex/hooks.json을 보존했다"
+  has "install.sh: 기존 .agents/hooks.json 보존 안내" "$out" "기존 .agents/hooks.json을 보존했다"
+  eq "install.sh: 기존 .codex/hooks.json 덮어쓰지 않음" "$(cat "$q/.codex/hooks.json")" '{"hooks":{}}'
   v=codex
   # 초기 커밋 전 빈 저장소: 인덱스가 없어도 지문을 만든다
   p=$(new_proj gate-empty); install_kit "$p" >/dev/null 2>&1

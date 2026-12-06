@@ -138,8 +138,7 @@ fi
 
 # 3-1. 검사 게이트 훅 (scripts/stop-gate.sh — 벤더 프로젝트 훅이 부른다)
 gate_off=""
-grep -qsF 'stop-gate.sh claude stop' .claude/settings.json || gate_off="$gate_off claude(.claude/settings.json)"
-for f in codex:.codex/hooks.json agy:.agents/hooks.json; do
+for f in claude:.claude/settings.json codex:.codex/hooks.json agy:.agents/hooks.json; do
   grep -qsF "stop-gate.sh ${f%%:*} start" "${f#*:}" && grep -qsF "stop-gate.sh ${f%%:*} stop" "${f#*:}" || gate_off="$gate_off ${f%%:*}(${f#*:})"
 done
 if [[ ! -x $ROOT/scripts/stop-gate.sh ]]; then warn "scripts/stop-gate.sh 없음 — install.sh --update"
