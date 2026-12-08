@@ -629,7 +629,8 @@ t_doctor() {
   out=$(dr env ROLE_REVIEW="codex/default"); has "doctor.sh 스킬: CODEX_HOME 격리 (\$fh/.codex/skills 합산)" "$out" "리뷰어(codex)가 읽는 전역 스킬 21개"
   rm -rf "$fh/.codex"
   out=$(dr env ROLE_REVIEW="antigravity/default"); has "doctor.sh 스킬: agy 리뷰어도 경고" "$out" "리뷰어(agy)가 읽는 전역 스킬 20개"
-  out=$(dr env MAIN_VENDOR="codex" ROLE_REVIEW="codex/default" ROLE_REVIEW_FALLBACK="claude/default"); lacks "doctor.sh 스킬: claude 리뷰어면 경고 없음" "$out" "가 읽는 전역 스킬"
+  mkdir -p "$TMP/sk-fc"; printf '#!/bin/sh\nexit 0\n' >"$TMP/sk-fc/claude"; chmod +x "$TMP/sk-fc/claude"   # 대체 슬롯 CLI가 있어야 전환된다(effective_review_slot)
+  out=$(dr env PATH="$TMP/sk-fc:$PATH" MAIN_VENDOR="codex" ROLE_REVIEW="codex/default" ROLE_REVIEW_FALLBACK="claude/default"); lacks "doctor.sh 스킬: claude 리뷰어면 경고 없음" "$out" "가 읽는 전역 스킬"
   rm -rf "$fh/.agents/skills/s20"
   out=$(dr env ROLE_REVIEW="codex/default"); lacks "doctor.sh 스킬: 19개면 경고 없음" "$out" "가 읽는 전역 스킬"
   rm -rf "$fh"
