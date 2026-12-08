@@ -3,6 +3,42 @@
 harness-kit의 변경 이력. 최신이 위. 현재 사용법은 [`README.md`](./README.md)에 있다.
 이 파일은 키트 안내문이라 프로젝트에 복사하지 않는다(`install.sh`의 제외 목록).
 
+## v4.6.0 — 2026-12-08 · 검사 게이트 훅 · 커밋 직후 자동 리뷰 · 단일 벤더 리뷰
+상시 로드 문서 91줄 / 8,983B → **90줄 / 8,983B**(순증 0). 코어 `scripts/`+`install.sh`+`.githooks/post-commit`은 v4.5.2 대비 약 +80줄(쓰이지 않은 경로를 빼서 일부 상쇄).
+
+**새 기능**
+- **검사 게이트 훅**(`scripts/stop-gate.sh`): `check.sh`가 통과한 뒤 코드가 바뀐 채 세션을 끝내려 하면 한 번 막고 `check.sh` 실행을 요구한다(커밋은 요구하지 않는다). Claude Code·Codex·Antigravity(agy) 프로젝트 훅(`.claude/settings.json`의 `hooks`, `.codex/hooks.json`, `.agents/hooks.json`)이 세션 시작·종료 때 부른다.
+  - 작업 트리 지문(`.harness/`·`*.md` 제외)으로 판단하므로 문서만 바꾸거나 커밋만 해서는 막히지 않는다. 같은 지문으로는 세션당 한 번만 막는다. `check.sh`는 통과할 때 지문을 `.harness/.gate/pass`에 적는다.
+  - `dispatch.sh`가 띄운 리뷰어·작업자(`HARNESS_ROLE`)는 막지 않고 아무것도 쓰지 않는다. 리뷰어 입력 토큰은 늘지 않았다.
+  - 내부 오류 때는 막지 않고 `.harness/.gate/error.log`에 남기며 `doctor.sh`가 경고한다.
+  - agy 메인은 세션 시작 때 `.harness/HARNESS.md`를 시스템 메시지로 넣어 준다(agy는 `AGENTS.md`만 자동으로 읽는다).
+- **커밋 직후 자동 비동기 리뷰**(`.githooks/post-commit`): 코드 커밋마다 `dispatch.sh review R-<커밋> HEAD~1..HEAD`를 백그라운드로 띄운다. 메인 에이전트가 리뷰 요청을 잊어도 리뷰가 돈다.
+  - 문서·`.harness/`만 바꾼 커밋, 첫 커밋·머지 커밋, rebase·cherry-pick 진행 중, 리뷰어 CLI가 없을 때는 생략한다. 실패해도 커밋은 그대로다.
+  - 끄기: `harness.conf`의 `AUTO_REVIEW=0`. 한 번만 끄기: `HARNESS_NO_AUTO_REVIEW=1 git commit …`.
+  - `dispatch.sh`는 같은 범위가 이미 리뷰 중이거나 끝났으면 다시 띄우지 않고 그 ID를 알려 준다(`RETRY=1`이면 띄운다).
+  - `HARNESS.md` 2·3절을 자동 리뷰 기준으로 고쳤다(수동 `dispatch.sh review`는 훅이 없을 때·브랜치 전체를 볼 때만).
+- **단일 벤더 비동기 리뷰**: 리뷰어가 메인과 같은 벤더이고 대체 슬롯(`ROLE_REVIEW_FALLBACK`)의 CLI가 설치돼 있지 않으면 대체 슬롯으로 바꾸지 않고 같은 벤더로 리뷰한다(전에는 설치되지 않은 CLI를 불러 실패했다). 교차 검증은 아니고 같은 구독 한도를 쓴다.
+  - `configure.sh`: 메인과 같은 벤더를 리뷰어로 고르면 `ROLE_REVIEW_FALLBACK`을 비우고 한도 공유를 알린다. `doctor.sh`: CLI가 하나뿐이면 `[INFO]`로 보여 주고 설정 명령을 안내한다. 가이드에 프리셋 ⑦을 더했다.
+
+**업데이트(`install.sh . --update`)**
+- 새 파일 `scripts/stop-gate.sh`·`.githooks/post-commit`·`.codex/hooks.json`·`.agents/hooks.json`이 들어온다(이미 있는 훅 파일은 건드리지 않고 합칠 내용을 안내한다). `.gitignore`에 `.harness/.gate/`가 추가된다.
+- **업데이트하면 코드 커밋마다 리뷰가 자동으로 돈다**(`core.hooksPath=.githooks`인 경우). 원하지 않으면 `harness.conf`에 `AUTO_REVIEW=0`을 둔다. 기존 훅 폴더를 쓰면 `post-commit`에 `.githooks/post-commit || true`를 더한다.
+- `.claude/settings.json`은 사용자 파일이라 덮어쓰지 않는다. 키트 `.claude/settings.json`의 `hooks`(SessionStart·Stop)와 `deny` 2줄(`Edit(.codex/hooks.json)`·`Edit(.agents/hooks.json)`)을 직접 합친다(`doctor.sh`가 "검사 게이트 미연결"로 알린다).
+- **옛 시크릿 위치 `../.secrets/<repo>.env`는 더 읽지 않는다.** 아직 거기 있으면 옮긴다: `mkdir -p ~/.config/harness/secrets && chmod 700 ~/.config/harness/secrets && mv ../.secrets/<repo>.env ~/.config/harness/secrets/`.
+
+**빼기**
+- `configure.sh`의 대화형 모드(인자 없이 실행하면 현재 설정과 사용법만 보여 준다)와 `--reset`(되돌리기는 `.harness/models.local.env` 삭제), `DISPATCH_THINKING`(thinking은 슬롯 `…:high`로 정한다), Gemini CLI 지원 종료 안내(예전 `gemini/…` 슬롯은 "지원하지 않는 프로바이더"로 실패), 옛 시크릿 위치 탐색. 모두 실사용·벤치 기록에서 쓰이지 않았다.
+
+**고친 것**
+- 지문 계산이 커밋 직후 같은 초에 바뀐 같은 크기 파일을 놓치던 문제(인덱스 사본의 수정 시각 보존), 대문자 `.MD` 문서도 지문에서 뺀다.
+
+**검증**
+- 기존 저장소 과제 2개에서 Claude 메인 10회: 절차(브랜치·커밋 전 검사·커밋·리뷰) 10/10, 세션 종료 시점 지문 == 통과 지문 10/10, 커밋당 자동 리뷰 1회·중복 0. 숨긴 테스트·안정성은 키트 없는 기준과 비교해 나빠지지 않았고 구현 비용 비율 중앙값은 1.13·1.06(목표 ≤1.25). 메인이 `check.sh`를 건너뛰고 끝내려던 2회는 게이트가 막아 `check.sh`를 통과시켰다.
+- agy 메인(리뷰어 Claude): 커밋한 회차에서 자동 리뷰가 시작·도착했다. Claude만 설치한 환경에서 단일 벤더 자동 리뷰가 호스트·컨테이너 모두 동작했다.
+
+**알려진 한계**
+- Codex 메인은 이 프로젝트를 신뢰하고 `/hooks`에서 검사 게이트 훅을 한 번 승인해야 게이트가 돈다(`doctor.sh`가 안내). Codex 메인 동작은 훅 프로브로만 확인했다.
+
 ## v4.5.2 — 2026-12-06 · 브랜치·커밋·리뷰 요청을 묻지 않음
 상시 로드 문서 91줄 / 8,885B → 91줄 / 8,983B(+98B).
 
